@@ -82,7 +82,35 @@ public sealed record Analysis
     public required ArticleDifficulty Difficulty { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public AnalysisImage? Image { get; init; }
+    /// <summary>Where this source sits in its work (parts of imported works only).</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public WorkPosition? Work { get; init; }
 }
+
+// ---- works (long texts imported as parts) -----------------------------------------------------
+
+public sealed record WorkPosition(long Id, string Title, string? Chapter, int Index, int Count, long? PrevSourceId, long? NextSourceId);
+
+/// <param name="ReadyCount">Parts already analysed (the rest are queued; opening one analyses it at once).</param>
+/// <param name="LastSourceId">The part opened last, null before the first one.</param>
+/// <param name="Difficulty">Combined over the analysed parts.</param>
+public sealed record WorkSummary(
+    long Id,
+    string Title,
+    DateTimeOffset CreatedAt,
+    int CharCount,
+    int PartCount,
+    int ReadyCount,
+    int ChapterCount,
+    long? LastSourceId,
+    int? LastIndex,
+    ArticleDifficulty? Difficulty);
+
+public sealed record WorkPart(long SourceId, int Index, string? Chapter, string Title, int CharCount, bool Ready, ArticleDifficulty? Difficulty);
+
+public sealed record WorkDetail(WorkSummary Work, IReadOnlyList<WorkPart> Parts);
+
+public sealed record CreateWorkRequest(string? Title, string? Text);
 
 public sealed record Meaning(MeaningSource Source, IReadOnlyList<string> Zh, bool Pending);
 

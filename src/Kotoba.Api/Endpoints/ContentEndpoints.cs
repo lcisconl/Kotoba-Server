@@ -148,6 +148,8 @@ public static class ContentEndpoints
             var q = http.Query;
             IQueryable<SourceRow> query = db.Sources.AsNoTracking().Where(s => s.Status != "failed");
             if (Wire.TryParse<SourceType>(q["type"], out var type)) { var t = Wire.Name(type); query = query.Where(s => s.Type == t); }
+            // Parts of imported works are listed under /works, or here with ?work={id}.
+            query = long.TryParse(q["work"], out var workId) ? query.Where(s => s.WorkId == workId) : query.Where(s => s.WorkId == null);
             query = q["sort"].FirstOrDefault() == "difficulty"
                 ? query.OrderBy(s => s.DifficultyRank == null).ThenBy(s => s.DifficultyRank).ThenByDescending(s => s.Id)
                 : query.OrderByDescending(s => s.CreatedAt).ThenByDescending(s => s.Id);
@@ -158,9 +160,20 @@ public static class ContentEndpoints
             return Results.Ok(new Paged<SourceSummary>(rows.Take(limit).Select(s => AnalysisService.Summary(s)).ToList(), rows.Count > limit ? Paging.Cursor(offset + limit) : null));
         });
 
-        sources.MapGet("/{id:long}", async (long id, KotobaDb db, AnalysisService analysis, CancellationToken ct) =>
+        sources.MapGet("/{id:long}", async (long id, KotobaDb db, AnalysisService analysis, WorkService works, CancellationToken ct) =>
         {
             var src = await db.Sources.AsNoTracking().FirstOrDefaultAsync(s => s.Id == id, ct) ?? throw ApiException.NotFound("文章");
+            if (src.WorkId is { } workId)
+            {
+                // A part whose queued analysis has not run yet (or failed) is analysed now.
+                if (src.Status is "pending" or "failed")
+                {
+                    src = await db.Sources.AsTracking().FirstAsync(s => s.Id == id, ct);
+                    src.Status = "pending";
+                    await analysis.AnalyzePendingTextAsync(src, ct);
+                }
+                await works.MarkOpenedAsync(workId, id, ct);
+            }
             if (src.Status == "pending") throw new ApiException(409, ErrorCodes.Validation, "图片还在识别中");
             if (src.Status == "failed") throw new ApiException(422, ErrorCodes.OcrFailed, "文字识别失败", src.Error);
             return Results.Ok(await analysis.ToAnalysisAsync(src, ct));

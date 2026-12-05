@@ -89,6 +89,22 @@ public sealed class SourceRow
     public string? Analysis { get; set; }
     public string? Difficulty { get; set; }
     public double? DifficultyRank { get; set; }
+    /// <summary>Set for the parts of an imported work (see WorkRow).</summary>
+    public long? WorkId { get; set; }
+    public int? WorkIndex { get; set; }
+    public string? Chapter { get; set; }
+    public DateTimeOffset CreatedAt { get; set; }
+    public DateTimeOffset UpdatedAt { get; set; }
+}
+
+/// <summary>A long text imported as ordered parts (sources with WorkId set).</summary>
+public sealed class WorkRow
+{
+    public long Id { get; set; }
+    public long UserId { get; set; }
+    public required string Title { get; set; }
+    public int CharCount { get; set; }
+    public long? LastSourceId { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }
 }

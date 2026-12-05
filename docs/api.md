@@ -85,6 +85,7 @@ type Analysis = {
   sentences: Sentence[];
   difficulty: ArticleDifficulty;
   image?: { width: number; height: number; lines: OcrLine[] };  // image sources only
+  work?: WorkPosition;            // parts of imported works only (see Works)
 };
 
 type Meaning = {
@@ -207,6 +208,44 @@ type Job = {
 ```
 
 The client polls `/jobs/{id}` every 1.5 s while `queued`/`running`.
+
+## Works
+
+Long texts (novels, game scripts; up to 2 000 000 characters) are imported as a **work**: the server
+splits the text into chapters at heading lines (`# …`, 「第N章」/「第三話」, 序章, 終章, プロローグ,
+エピローグ, 幕間, 番外, `Chapter N`) and every chapter into parts of about 4 000 characters (cut at blank
+lines where possible, never over ~6 000). Each part is an ordinary text source (`GET /sources/{id}`),
+analysed by a background job; opening a part that is not analysed yet analyses it on the spot.
+Parts are left out of `GET /sources` unless `?work={id}` is given.
+
+| Method | Path | Body / query | Response |
+|---|---|---|---|
+| GET | `/works` | `?cursor=&limit=` | `Paged<WorkSummary>` (newest first) |
+| POST | `/works` | multipart: `file` (.txt ≤ 12 MB; UTF-8, UTF-16 with BOM or Shift_JIS), `title?` (default: file name) — or JSON `{ title?, text }` | `WorkDetail` (201) |
+| GET | `/works/{id}` | | `WorkDetail` |
+| DELETE | `/works/{id}` | | 204 (deletes its parts) |
+
+```ts
+type WorkSummary = {
+  id: number; title: string; createdAt: string; charCount: number;
+  partCount: number; readyCount: number;   // parts analysed so far
+  chapterCount: number;
+  lastSourceId: number | null; lastIndex: number | null;  // the part opened last
+  difficulty: ArticleDifficulty | null;    // combined over the analysed parts
+};
+type WorkPart = {
+  sourceId: number; index: number; chapter: string | null;
+  title: string;                           // "第1章 (2/7)", or the chapter when it was not cut
+  charCount: number; ready: boolean; difficulty: ArticleDifficulty | null;
+};
+type WorkDetail = { work: WorkSummary; parts: WorkPart[] };
+
+// Analysis.work, present for parts of a work (opening a part also records it as lastSourceId):
+type WorkPosition = {
+  id: number; title: string; chapter: string | null;
+  index: number; count: number; prevSourceId: number | null; nextSourceId: number | null;
+};
+```
 
 ## Dictionary
 

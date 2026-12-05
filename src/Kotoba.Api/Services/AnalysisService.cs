@@ -180,6 +180,48 @@ public sealed class AnalysisService(ITextAnalyzer analyzer, DictionaryService di
         return JlptLevel.Beyond;
     }
 
+    /// <summary>The difficulty of several texts read as one (a work's parts): counts add up, coverage is token-weighted.</summary>
+    public static ArticleDifficulty? Combine(IEnumerable<ArticleDifficulty> parts)
+    {
+        var dist = Enum.GetValues<JlptLevel>().ToDictionary(l => Wire.Name(l), _ => 0);
+        var grammarDist = Enum.GetValues<JlptLevel>().ToDictionary(l => Wire.Name(l), _ => 0);
+        int count = 0, grammarCount = 0, n = 0;
+        double covered = 0;
+        foreach (var d in parts)
+        {
+            n++;
+            count += d.TokenCount;
+            covered += d.Coverage * d.TokenCount;
+            grammarCount += d.GrammarCount;
+            foreach (var (k, v) in d.Distribution) if (dist.ContainsKey(k)) dist[k] += v;
+            foreach (var (k, v) in d.GrammarDistribution ?? new Dictionary<string, int>()) if (grammarDist.ContainsKey(k)) grammarDist[k] += v;
+        }
+        if (n == 0) return null;
+        var suggested = Suggest(dist, count);
+        var grammarSuggested = Suggest(grammarDist, grammarCount);
+        JlptLevel? overall = suggested is { } a && grammarSuggested is { } b ? (JlptLevel)Math.Max((int)a, (int)b) : suggested ?? grammarSuggested;
+        return new ArticleDifficulty(count == 0 ? 0 : Math.Round(covered / count, 4), count, dist, suggested,
+            grammarCount, grammarDist, grammarSuggested, overall);
+    }
+
+    /// <summary>
+    /// Analyses a stored text source that is still pending (a part of an imported work) and saves it.
+    /// <paramref name="src"/> must be tracked. No-op when it is already analysed.
+    /// </summary>
+    public async Task AnalyzePendingTextAsync(SourceRow src, CancellationToken ct)
+    {
+        if (src.Status != "pending" || src.ImagePath is not null) return;
+        var sentences = await BuildSentencesAsync(src.Text, ct);
+        var difficulty = Difficulty(await ApplyStatusesAsync(sentences, ct));
+        src.Analysis = Store(sentences, null);
+        src.Difficulty = JsonSerializer.Serialize(difficulty, KotobaJson.Options);
+        src.DifficultyRank = DifficultyRank(difficulty);
+        src.Status = "ready";
+        src.Error = null;
+        src.UpdatedAt = DateTimeOffset.UtcNow;
+        await db.SaveChangesAsync(ct);
+    }
+
     /// <summary>Sort key for "difficulty" (easier first): overall level, then vocabulary coverage.</summary>
     public static double DifficultyRank(ArticleDifficulty d) =>
         ((d.OverallLevel ?? d.SuggestedLevel) is { } l ? (int)l : 6) + (1 - d.Coverage) * 0.99;
@@ -227,7 +269,20 @@ public sealed class AnalysisService(ITextAnalyzer analyzer, DictionaryService di
             Sentences = sentences,
             Difficulty = difficulty,
             Image = stored.Image,
+            Work = src.WorkId is { } workId ? await WorkPositionAsync(workId, src, ct) : null,
         };
+    }
+
+    private async Task<WorkPosition?> WorkPositionAsync(long workId, SourceRow src, CancellationToken ct)
+    {
+        var title = await db.Works.AsNoTracking().Where(w => w.Id == workId).Select(w => w.Title).FirstOrDefaultAsync(ct);
+        if (title is null) return null;
+        var index = src.WorkIndex ?? 0;
+        var parts = db.Sources.AsNoTracking().Where(s => s.WorkId == workId);
+        var count = await parts.CountAsync(ct);
+        var prev = await parts.Where(s => s.WorkIndex < index).OrderByDescending(s => s.WorkIndex).Select(s => (long?)s.Id).FirstOrDefaultAsync(ct);
+        var next = await parts.Where(s => s.WorkIndex > index).OrderBy(s => s.WorkIndex).Select(s => (long?)s.Id).FirstOrDefaultAsync(ct);
+        return new WorkPosition(workId, title, src.Chapter, index, count, prev, next);
     }
 
     // ---- OCR → text and token boxes --------------------------------------------------------

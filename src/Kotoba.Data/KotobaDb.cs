@@ -87,6 +87,7 @@ public sealed class KotobaDb(DbContextOptions<KotobaDb> options) : DbContext(opt
     public DbSet<UsageCounter> UsageCounters => Set<UsageCounter>();
     public DbSet<UserSettingsRow> UserSettings => Set<UserSettingsRow>();
     public DbSet<SourceRow> Sources => Set<SourceRow>();
+    public DbSet<WorkRow> Works => Set<WorkRow>();
     public DbSet<WordRow> Words => Set<WordRow>();
     public DbSet<ExampleRow> Examples => Set<ExampleRow>();
     public DbSet<CardRow> Cards => Set<CardRow>();
@@ -120,6 +121,7 @@ public sealed class KotobaDb(DbContextOptions<KotobaDb> options) : DbContext(opt
         b.Entity<UsageCounter>().ToTable("usage_counters").HasKey(x => new { x.UserId, x.Day });
         b.Entity<UserSettingsRow>().ToTable("user_settings").HasKey(x => x.UserId);
         b.Entity<SourceRow>().ToTable("sources");
+        b.Entity<WorkRow>().ToTable("works");
         foreach (var p in new[] { nameof(SourceRow.Ocr), nameof(SourceRow.Analysis), nameof(SourceRow.Difficulty) })
             b.Entity<SourceRow>().Property(p).HasColumnType("jsonb");
         b.Entity<WordRow>().ToTable("words");

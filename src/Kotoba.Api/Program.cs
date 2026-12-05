@@ -59,6 +59,7 @@ services.AddScoped<TtsService>();
 services.AddScoped<DictionaryService>();
 services.AddScoped<Mapper>();
 services.AddScoped<AnalysisService>();
+services.AddScoped<WorkService>();
 services.AddScoped<WordService>();
 services.AddScoped<ReviewService>();
 services.AddScoped<GrammarService>();
@@ -68,6 +69,7 @@ services.AddScoped<IJobHandler, AiGlossHandler>();
 services.AddScoped<IJobHandler, TranslateHandler>();
 services.AddScoped<IJobHandler, GrammarTranslateHandler>();
 services.AddScoped<IJobHandler, SentenceExplainHandler>();
+services.AddScoped<IJobHandler, AnalyzeTextHandler>();
 services.AddSingleton<DictionaryImporter>(sp => new DictionaryImporter(new DataPaths(kotoba.DataRoot), sp.GetRequiredService<ILogger<DictionaryImporter>>()));
 if (kotoba.RunJobs && mode == "serve")
 {
@@ -170,6 +172,7 @@ app.MapGet("/healthz", () => Results.Ok(new { status = "ok" }));
 var api = app.MapGroup("/api");
 AuthEndpoints.Map(api);
 ContentEndpoints.Map(api);
+WorkEndpoints.Map(api);
 LearningEndpoints.Map(api);
 GrammarEndpoints.Map(api);
 AdminEndpoints.Map(api);

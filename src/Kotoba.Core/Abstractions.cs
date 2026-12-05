@@ -132,6 +132,8 @@ public static class JobTypes
     public const string GrammarZh = "grammar_zh";
     /// <summary>AI grammar analysis of one sentence (POST /sentences/explain).</summary>
     public const string SentenceExplain = "sentence_explain";
+    /// <summary>Analyse one part of an imported work (POST /works queues these).</summary>
+    public const string AnalyzeText = "analyze_text";
 }
 
 public sealed record JobRequest(string Queue, string Type, JsonElement Payload, int Priority = 0, long? UserId = null, DateTimeOffset? RunAt = null, int MaxAttempts = 5);
