@@ -2,12 +2,13 @@
 
 [Kotoba](https://github.com/lcisconl/Kotoba) 的服务器：给中文母语者用的日语阅读 + 生词本 + 语法库 + 间隔复习工具。服务器装在家里的 NAS 上，**所有识别与推理都在本地完成**（分词、OCR、漫画 OCR、语法识别、语音合成、AI 释义），不调用任何第三方平台 API；支持多账号（邀请码注册）。
 
-- 客户端（Expo，iOS / Android / Web）：<https://github.com/lcisconl/Kotoba>
+- 客户端（Android 原生：Rust 核心 + Jetpack Compose）：<https://github.com/lcisconl/Kotoba>
 - 服务器镜像（GHCR）：`ghcr.io/lcisconl/kotoba-api`、`ghcr.io/lcisconl/kotoba-worker`，每打一个发布标签自动构建（见[发布新版本](#发布新版本cicd)）
 
 功能：
 
 - 导入：粘贴文章、网页链接、拍照/相册图片（普通印刷体或漫画）。
+- 长篇作品：整本小说或游戏剧本（上传 .txt 文件，最大 12 MB，自动识别 UTF-8 / 带 BOM 的 UTF-16 / Shift_JIS；或直接提交文本。两种方式全文都最多 200 万字）导入为「作品」，按章节标题自动分章，长章再切成约 4000 字的小节，后台任务逐节分析；记录每部作品读到哪一节（接口见 [`docs/api.md`](docs/api.md) 的 Works）。
 - 阅读：自动分词、注音、按「未学 / 学习中 / 已掌握」着色；点词看中文释义（Tomoshi、维基词典，词典没有时才用本地 AI）、汉字、例句、发音；一键加入词库，所在句子自动成为例句（AI 翻译）。
 - 语法：自动识别文章里的语法点（hanabira.org 的 826 个 N5–N1 语法点，约 89% 可自动识别）。打开「语法」标记后用虚线标出，点开看解释、例句并加入语法库；句子面板里还能用本地 AI 解析整句语法。
 - 难度：每个词有 JLPT 等级（N5–N1，Waller 词表；其他词按词频和汉字估计，标「约」），每个语法点有 N5–N1 等级；每篇文章有覆盖率、等级分布和建议水平（显示为「词汇 N4 · 语法 N3」，总体取两者中较难的）。
@@ -16,7 +17,7 @@
 ## 架构
 
 ```
-App（Expo，iOS / Android / Web）
+App（Android 原生客户端）
         │  HTTP（局域网）或 HTTPS（Caddy，可选）
         ▼
 kotoba-api ── PostgreSQL 18（数据 + 任务队列，行级安全隔离各账号）
@@ -114,7 +115,7 @@ curl http://localhost:8080/api/health
 
 ### 5. 连接 App
 
-- 安装或运行 [Kotoba 客户端](https://github.com/lcisconl/Kotoba)（开发阶段用 Expo Go 打开，见那边的 README）。在登录页填服务器地址 `http://<NAS 的局域网 IP>:8080`，点「测试连接」，然后用管理员账号登录。
+- 在 [Kotoba 客户端的 Releases](https://github.com/lcisconl/Kotoba/releases) 下载 APK 安装（Android 8.0 及以上）。在登录页填服务器地址 `http://<NAS 的局域网 IP>:8080`，点「测试连接」，然后用管理员账号登录。
 - 给家人开账号：「我的 → 管理后台 → 邀请码」生成邀请码，对方在登录页选「注册」填邀请码。
 
 ## Docker 配置文件
@@ -350,7 +351,7 @@ KOTOBA_DATA=./data
 # Port the app connects to (http://<NAS-IP>:8080)
 KOTOBA_HTTP_PORT=8080
 
-# Only when the Expo web build is served from another origin; empty = allow any origin
+# Only for a browser client served from another origin (the Android app is not affected); empty = allow any origin
 KOTOBA_CORS_ORIGIN=
 
 # OCR device: CPU (default). For the Intel iGPU use docker-compose.gpu.yml (it sets GPU itself).
