@@ -6,9 +6,10 @@ using Kotoba.Core;
 using Kotoba.Manga;
 using Kotoba.Ocr;
 
-// usage: ocr-testset <dataRoot> [outDir] [--pages [--verbose]]
+// usage: ocr-testset <dataRoot> [outDir] [--pages [--holdout] [--verbose]]
 //   default: the G3 gate on simple rendered lines (punctuation ignored)
-//   --pages: book-like pages rendered by Edge/Chrome, scored with punctuation (see Pages.cs)
+//   --pages: book-like pages rendered by Edge/Chrome, scored with punctuation (see Pages.cs);
+//            --holdout uses other sentences, fonts and sizes, to check that a change generalises
 var positional = args.Where(a => !a.StartsWith("--")).ToArray();
 var dataRoot = positional.ElementAtOrDefault(0) ?? @"G:\Kotoba\data";
 var outDir = positional.ElementAtOrDefault(1) ?? Path.Combine(Path.GetTempPath(), "kotoba-ocr-testset");
@@ -18,8 +19,9 @@ Console.OutputEncoding = System.Text.Encoding.UTF8;
 if (args.Contains("--pages"))
 {
     var verbose = args.Contains("--verbose");
-    var pages = Pages.Build(outDir, render: true);
-    Console.WriteLine($"{pages.Count} pages in {Path.Combine(outDir, "pages")}");
+    var holdout = args.Contains("--holdout");
+    var pages = Pages.Build(outDir, render: true, holdout);
+    Console.WriteLine($"{pages.Count} pages in {Path.Combine(outDir, holdout ? "holdout" : "pages")}");
     var models = Path.Combine(dataRoot, "models", "ppocr");
     using (var small = new PaddleOcrEngine(new OcrOptions { ModelsDir = models }))
         Pages.Run("PP-OCRv6 small rec, lines joined with newlines", pages, small.Recognize, Pages.JoinNewlines, verbose);

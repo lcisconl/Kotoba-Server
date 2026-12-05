@@ -38,9 +38,31 @@ public static class Pages
         "Noto Sans JP", "Yu Gothic", "Meiryo", "BIZ UDGothic",
     ];
 
-    public static List<Page> Build(string outDir, bool render)
+    /// <summary>Held-out sentences (also original), for checking that a change generalises (--holdout).</summary>
+    public static readonly string[] HoldoutCorpus =
+    [
+        "「もう少しだけ、ここにいてもいい？」と妹は小さな声で聞いた。",
+        "古いラジオから、懐かしいメロディーが流れてきた。",
+        "夏休みの宿題は、まだ半分しか終わっていない。",
+        "コンビニでおにぎりとお茶を買ってから、バスに乗った。",
+        "『星を数える夜』は、祖母がよく読んでくれた絵本だ。",
+        "「大丈夫だよ。きっと、うまくいくから」",
+        "パソコンの画面には、見たことのないエラーが表示されていた。",
+        "庭のチューリップが、今年もきれいに咲いた。",
+        "……どうして、あの時何も言えなかったのだろう。",
+        "電車は（いつものように）五分ほど遅れて到着した。",
+        "シェフは、フライパンを軽く振ってオムレツを仕上げた。",
+        "机の上には、読みかけの小説とメモ帳が置いてあった。",
+    ];
+
+    private static readonly string[] HoldoutFonts = ["HG明朝B", "MS Gothic", "Yu Gothic", "BIZ UDMincho", "Noto Serif JP", "MS Mincho"];
+
+    public static List<Page> Build(string outDir, bool render, bool holdout = false)
     {
-        var dir = Path.Combine(outDir, "pages");
+        var Corpus = holdout ? HoldoutCorpus : Pages.Corpus;
+        var Fonts = holdout ? HoldoutFonts : Pages.Fonts;
+        var sizes = holdout ? new[] { 40, 48, 58, 66 } : new[] { 46, 54, 60, 50 };
+        var dir = Path.Combine(outDir, holdout ? "holdout" : "pages");
         Directory.CreateDirectory(dir);
         var pages = new List<Page>();
         var browser = render ? FindBrowser() : null;
@@ -48,9 +70,9 @@ public static class Pages
         {
             // Vertical book page: 3 paragraphs, sizes and spacing vary per font.
             var paras = Enumerable.Range(0, 3).Select(k => Corpus[(i * 3 + k) % Corpus.Length]).ToArray();
-            var size = new[] { 46, 54, 60, 50 }[i % 4];
+            var size = sizes[i % 4];
             var lh = new[] { 1.75, 1.9, 2.0, 1.8 }[i % 4];
-            var (w, h) = i % 3 == 2 ? (900, 1600) : (1080, 1440);
+            var (w, h) = holdout ? (i % 2 == 0 ? (1200, 1600) : (1080, 1920)) : i % 3 == 2 ? (900, 1600) : (1080, 1440);
             pages.Add(Make(dir, $"v{i}", paras, vertical: true, Fonts[i], size, lh, w, h, browser));
         }
         for (var i = 0; i < 4; i++)
