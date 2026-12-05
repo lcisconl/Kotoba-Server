@@ -6,11 +6,27 @@ using Kotoba.Core;
 using Kotoba.Manga;
 using Kotoba.Ocr;
 
-// usage: ocr-testset <dataRoot> [outDir]
-var dataRoot = args.ElementAtOrDefault(0) ?? @"G:\Kotoba\data";
-var outDir = args.ElementAtOrDefault(1) ?? Path.Combine(Path.GetTempPath(), "kotoba-ocr-testset");
+// usage: ocr-testset <dataRoot> [outDir] [--pages [--verbose]]
+//   default: the G3 gate on simple rendered lines (punctuation ignored)
+//   --pages: book-like pages rendered by Edge/Chrome, scored with punctuation (see Pages.cs)
+var positional = args.Where(a => !a.StartsWith("--")).ToArray();
+var dataRoot = positional.ElementAtOrDefault(0) ?? @"G:\Kotoba\data";
+var outDir = positional.ElementAtOrDefault(1) ?? Path.Combine(Path.GetTempPath(), "kotoba-ocr-testset");
 Directory.CreateDirectory(outDir);
 Console.OutputEncoding = System.Text.Encoding.UTF8;
+
+if (args.Contains("--pages"))
+{
+    var verbose = args.Contains("--verbose");
+    var pages = Pages.Build(outDir, render: true);
+    Console.WriteLine($"{pages.Count} pages in {Path.Combine(outDir, "pages")}");
+    var models = Path.Combine(dataRoot, "models", "ppocr");
+    using (var small = new PaddleOcrEngine(new OcrOptions { ModelsDir = models }))
+        Pages.Run("PP-OCRv6 small rec, lines joined with newlines", pages, small.Recognize, Pages.JoinNewlines, verbose);
+    using (var medium = new PaddleOcrEngine(new OcrOptions { ModelsDir = models, RecognitionModel = "PP-OCRv6_medium_rec" }))
+        Pages.Run("PP-OCRv6 medium rec, lines joined with newlines", pages, medium.Recognize, Pages.JoinNewlines, verbose);
+    return;
+}
 
 string[] sentences =
 [

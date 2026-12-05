@@ -1,0 +1,263 @@
+using System.Diagnostics;
+using System.Text;
+using Kotoba.Core;
+using OpenCvSharp;
+
+/// <summary>
+/// Book-like test pages rendered by a headless Chromium browser (Edge or Chrome), so vertical text
+/// gets real typesetting: 「。」「、」 in the top-right of their cell, small kana offset, 「ー」 and
+/// brackets turned for vertical writing, short last columns, paragraph indents. Every page has a
+/// "photo" variant (slight rotation, perspective, uneven light, blur, JPEG). The text is original.
+/// Scoring keeps punctuation: CER over all characters, recall of small kana, 「ー」 and
+/// punctuation, and line-break errors of the joined text against the page's paragraphs.
+/// </summary>
+public static class Pages
+{
+    public sealed record Page(string Name, string Path, IReadOnlyList<string> Paragraphs, bool Vertical, bool Photo);
+
+    /// <summary>Original sentences covering small kana, 「ー」, 。、「」『』！？…（）, ヴ.</summary>
+    public static readonly string[] Corpus =
+    [
+        "「明日は早起きしなきゃ」と、弟はコーヒーを飲みながらつぶやいた。",
+        "駅前のスーパーでショートケーキを三つ買って、友だちの家へ向かった。",
+        "メールを読み終えると、私はノートに来週の予定を書きこんだ。",
+        "「ちょっと待って！　その話、本当なの？」",
+        "窓の外では、雪がしんしんと降り続いている。",
+        "『夜の図書館』という本を、先週ようやく読み終えた。",
+        "キャンプの準備は、もうすっかり整っていた。",
+        "彼はシャツのボタンを一つずつ留めて、静かに部屋を出ていった。",
+        "ジュースとチョコレートを持って、子どもたちは公園へ走っていった。",
+        "雨はやみそうにない。……それでも、私は出かけることにした。",
+        "先生は（少し困った顔で）「宿題は、来週まででいいよ」と言った。",
+        "ヴァイオリンの音が、ホールいっぱいに響きわたった。",
+    ];
+
+    private static readonly string[] Fonts =
+    [
+        "Noto Serif JP", "BIZ UDMincho", "MS Mincho", "HG明朝E",
+        "Noto Sans JP", "Yu Gothic", "Meiryo", "BIZ UDGothic",
+    ];
+
+    public static List<Page> Build(string outDir, bool render)
+    {
+        var dir = Path.Combine(outDir, "pages");
+        Directory.CreateDirectory(dir);
+        var pages = new List<Page>();
+        var browser = render ? FindBrowser() : null;
+        for (var i = 0; i < Fonts.Length; i++)
+        {
+            // Vertical book page: 3 paragraphs, sizes and spacing vary per font.
+            var paras = Enumerable.Range(0, 3).Select(k => Corpus[(i * 3 + k) % Corpus.Length]).ToArray();
+            var size = new[] { 46, 54, 60, 50 }[i % 4];
+            var lh = new[] { 1.75, 1.9, 2.0, 1.8 }[i % 4];
+            var (w, h) = i % 3 == 2 ? (900, 1600) : (1080, 1440);
+            pages.Add(Make(dir, $"v{i}", paras, vertical: true, Fonts[i], size, lh, w, h, browser));
+        }
+        for (var i = 0; i < 4; i++)
+        {
+            // Horizontal: a plain page and a game-style text box (white on dark), for regressions.
+            var paras = Enumerable.Range(0, 2).Select(k => Corpus[(i * 2 + k + 5) % Corpus.Length]).ToArray();
+            var font = Fonts[(i * 3) % Fonts.Length];
+            pages.Add(i % 2 == 0
+                ? Make(dir, $"h{i}", paras, vertical: false, font, 44, 1.7, 1080, 1440, browser)
+                : Make(dir, $"g{i}", paras, vertical: false, font, 40, 1.6, 1600, 900, browser, gameBox: true));
+        }
+        var photos = pages.Select((p, k) => Photo(p, k)).ToList();
+        pages.AddRange(photos);
+        return pages;
+    }
+
+    private static Page Make(string dir, string name, string[] paras, bool vertical, string font, int size, double lineHeight,
+        int w, int h, string? browser, bool gameBox = false)
+    {
+        var html = Path.Combine(dir, name + ".html");
+        var png = Path.Combine(dir, name + ".png");
+        var body = string.Concat(paras.Select(p => $"<p>{System.Net.WebUtility.HtmlEncode(p)}</p>"));
+        var css = vertical
+            ? $"writing-mode:vertical-rl;box-sizing:border-box;width:{w}px;height:{h}px;padding:100px 90px;"
+            : gameBox
+                ? $"position:absolute;left:80px;right:80px;bottom:60px;padding:40px 50px;background:rgba(20,24,40,.82);color:#fff;border-radius:16px;"
+                : $"box-sizing:border-box;width:{w}px;padding:110px 100px;";
+        var pageBg = gameBox ? "linear-gradient(160deg,#6b8fb5,#c9a27e)" : "#f5efe2";
+        var indent = gameBox ? "0" : "1em";
+        File.WriteAllText(html, $$"""
+            <!DOCTYPE html><html lang="ja"><head><meta charset="utf-8"><style>
+            html,body{margin:0;width:{{w}}px;height:{{h}}px;overflow:hidden}
+            body{background:{{pageBg}};color:#2a251f;font-family:"{{font}}",serif}
+            .t{ {{css}} font-size:{{size}}px;line-height:{{lineHeight}};letter-spacing:.03em}
+            p{margin:0;text-indent:{{indent}}}
+            </style></head><body><div class="t">{{body}}</div></body></html>
+            """, new UTF8Encoding(false));
+        if (browser is not null && !File.Exists(png)) Render(browser, html, png, w, h, dir);
+        return new Page(name, png, paras, vertical, Photo: false);
+    }
+
+    /// <summary>A phone-photo version: perspective + rotation, uneven light, blur, noise, JPEG 70.</summary>
+    private static Page Photo(Page p, int seed)
+    {
+        var jpg = Path.ChangeExtension(p.Path, null) + "-photo.jpg";
+        if (!File.Exists(jpg) && File.Exists(p.Path))
+        {
+            using var src = Cv2.ImRead(p.Path, ImreadModes.Color);
+            var (w, h) = (src.Width, src.Height);
+            var d = 0.02 * Math.Min(w, h);
+            var rnd = new Random(seed);
+            Point2f J(float x, float y) => new(x + (float)((rnd.NextDouble() - 0.5) * 2 * d), y + (float)((rnd.NextDouble() - 0.5) * 2 * d));
+            var from = new[] { new Point2f(0, 0), new Point2f(w, 0), new Point2f(w, h), new Point2f(0, h) };
+            var to = new[] { J(0, 0), J(w, 0), J(w, h), J(0, h) };
+            using var m = Cv2.GetPerspectiveTransform(from, to);
+            using var warped = new Mat();
+            Cv2.WarpPerspective(src, warped, m, new Size(w, h), InterpolationFlags.Cubic, BorderTypes.Replicate);
+            using var rot = Cv2.GetRotationMatrix2D(new Point2f(w / 2f, h / 2f), (rnd.NextDouble() - 0.5) * 3, 1.0);
+            using var turned = new Mat();
+            Cv2.WarpAffine(warped, turned, rot, new Size(w, h), InterpolationFlags.Cubic, BorderTypes.Replicate);
+            // Light falls off towards one corner.
+            using var f = new Mat();
+            turned.ConvertTo(f, MatType.CV_32FC3);
+            var cx = rnd.NextDouble() * w; var cy = rnd.NextDouble() * h; var r = Math.Sqrt(w * w + h * h);
+            var gains = new float[w * h];
+            for (var y = 0; y < h; y++)
+            for (var x = 0; x < w; x++)
+                gains[y * w + x] = (float)(1.0 - 0.28 * Math.Sqrt((x - cx) * (x - cx) + (y - cy) * (y - cy)) / r);
+            using var gain = new Mat(h, w, MatType.CV_32FC1);
+            gain.SetArray(gains);
+            using var gain3 = new Mat();
+            Cv2.Merge([gain, gain, gain], gain3);
+            Cv2.Multiply(f, gain3, f);
+            using var noise = new Mat(f.Size(), MatType.CV_32FC3);
+            Cv2.Randn(noise, new Scalar(0, 0, 0), new Scalar(5, 5, 5));
+            Cv2.Add(f, noise, f);
+            using var blurred = new Mat();
+            Cv2.GaussianBlur(f, blurred, new Size(0, 0), 0.9);
+            using var out8 = new Mat();
+            blurred.ConvertTo(out8, MatType.CV_8UC3);
+            Cv2.ImWrite(jpg, out8, new ImageEncodingParam(ImwriteFlags.JpegQuality, 70));
+        }
+        return p with { Name = p.Name + "-photo", Path = jpg, Photo = true };
+    }
+
+    private static string? FindBrowser()
+    {
+        string?[] candidates =
+        [
+            Environment.GetEnvironmentVariable("KOTOBA_BROWSER"),
+            @"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+            @"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
+            @"C:\Program Files\Google\Chrome\Application\chrome.exe",
+        ];
+        return candidates.FirstOrDefault(c => c is not null && File.Exists(c));
+    }
+
+    private static void Render(string browser, string html, string png, int w, int h, string dir)
+    {
+        var psi = new ProcessStartInfo(browser) { UseShellExecute = false, CreateNoWindow = true };
+        foreach (var a in new[]
+        {
+            "--headless=new", "--disable-gpu", "--hide-scrollbars", "--force-device-scale-factor=1",
+            $"--window-size={w},{h}", $"--user-data-dir={Path.Combine(dir, ".browser")}",
+            $"--screenshot={png}", new Uri(html).AbsoluteUri,
+        }) psi.ArgumentList.Add(a);
+        using var proc = Process.Start(psi)!;
+        if (!proc.WaitForExit(60_000)) proc.Kill(true);
+        // msedge.exe may hand the work to a child process and exit first: wait for the file.
+        var sw = Stopwatch.StartNew();
+        while (!(File.Exists(png) && new FileInfo(png).Length > 0) && sw.Elapsed < TimeSpan.FromSeconds(60)) Thread.Sleep(200);
+        Thread.Sleep(300);
+        if (!File.Exists(png)) throw new InvalidOperationException($"browser did not render {html}");
+    }
+
+    // ---- scoring ------------------------------------------------------------------------------
+
+    private const string SmallKana = "ぁぃぅぇぉっゃゅょゎァィゥェォッャュョヮヵヶ";
+    private const string Punct = "。、「」『』!?().・";
+
+    /// <summary>NFKC (vertical presentation forms → normal forms, 「…」 → "..."), whitespace removed.</summary>
+    public static string Norm(string s) => new(s.Normalize(NormalizationForm.FormKC).Where(c => !char.IsWhiteSpace(c)).ToArray());
+
+    private static string NormKeepBreaks(string s) => new(s.Normalize(NormalizationForm.FormKC).Where(c => c == '\n' || !char.IsWhiteSpace(c)).ToArray());
+
+    public sealed class Score
+    {
+        public int Errors, Chars, BreakErrors, Pages;
+        public long Ms;
+        public readonly Dictionary<string, (int Hit, int Total)> Cats = new() { ["small kana"] = (0, 0), ["ー"] = (0, 0), ["punct"] = (0, 0) };
+        public void Add(Score o)
+        {
+            Errors += o.Errors; Chars += o.Chars; BreakErrors += o.BreakErrors; Pages += o.Pages; Ms += o.Ms;
+            foreach (var (k, v) in o.Cats) Cats[k] = (Cats[k].Hit + v.Hit, Cats[k].Total + v.Total);
+        }
+        public override string ToString() =>
+            $"CER {100.0 * Errors / Math.Max(1, Chars):F1}% ({Errors}/{Chars}) | " +
+            string.Join(" | ", Cats.Select(c => $"{c.Key} {c.Value.Hit}/{c.Value.Total}")) +
+            $" | line-break errors {BreakErrors} | {Ms / Math.Max(1, Pages)} ms/page";
+    }
+
+    /// <summary>Scores one recognised page. join turns the OCR result into the reader's text.</summary>
+    public static Score Evaluate(Page page, OcrResult result, Func<OcrResult, string> join, long ms, bool verbose)
+    {
+        var want = Norm(string.Concat(page.Paragraphs));
+        var gotText = join(result);
+        var got = Norm(gotText);
+        var s = new Score { Pages = 1, Ms = ms, Chars = want.Length };
+        var (dist, matched) = Align(want, got);
+        s.Errors = dist;
+        for (var i = 0; i < want.Length; i++)
+        {
+            var cat = want[i] == 'ー' ? "ー" : SmallKana.Contains(want[i]) ? "small kana" : Punct.Contains(want[i]) || want[i] == '.' ? "punct" : null;
+            if (cat is null) continue;
+            var (hit, total) = s.Cats[cat];
+            s.Cats[cat] = (hit + (matched[i] ? 1 : 0), total + 1);
+        }
+        var wantB = NormKeepBreaks(string.Join("\n", page.Paragraphs));
+        var gotB = NormKeepBreaks(gotText);
+        s.BreakErrors = Math.Max(0, Align(wantB, gotB).Dist - dist);
+        if (verbose && (dist > 0 || s.BreakErrors > 0))
+            Console.WriteLine($"  {page.Name}: {dist} errors, {s.BreakErrors} break errors\n    got:  {gotB.Replace("\n", "⏎")}\n    want: {wantB.Replace("\n", "⏎")}");
+        return s;
+    }
+
+    /// <summary>Levenshtein distance and, per character of a, whether it was matched to an equal character of b.</summary>
+    public static (int Dist, bool[] Matched) Align(string a, string b)
+    {
+        var d = new int[a.Length + 1, b.Length + 1];
+        for (var i = 0; i <= a.Length; i++) d[i, 0] = i;
+        for (var j = 0; j <= b.Length; j++) d[0, j] = j;
+        for (var i = 1; i <= a.Length; i++)
+        for (var j = 1; j <= b.Length; j++)
+            d[i, j] = Math.Min(Math.Min(d[i - 1, j] + 1, d[i, j - 1] + 1), d[i - 1, j - 1] + (a[i - 1] == b[j - 1] ? 0 : 1));
+        var matched = new bool[a.Length];
+        for (int i = a.Length, j = b.Length; i > 0 && j > 0;)
+        {
+            if (a[i - 1] == b[j - 1] && d[i, j] == d[i - 1, j - 1]) { matched[i - 1] = true; i--; j--; }
+            else if (d[i, j] == d[i - 1, j - 1] + 1) { i--; j--; }
+            else if (d[i, j] == d[i - 1, j] + 1) i--;
+            else j--;
+        }
+        return (d[a.Length, b.Length], matched);
+    }
+
+    /// <summary>Runs an engine over the pages and prints the score per kind of page.</summary>
+    public static Score Run(string name, IReadOnlyList<Page> pages, Func<string, OcrResult> recognize, Func<OcrResult, string> join, bool verbose)
+    {
+        recognize(pages[0].Path); // warm-up
+        var groups = new Dictionary<string, Score>();
+        var total = new Score();
+        foreach (var p in pages)
+        {
+            var sw = Stopwatch.StartNew();
+            var r = recognize(p.Path);
+            var s = Evaluate(p, r, join, sw.ElapsedMilliseconds, verbose);
+            var key = (p.Vertical ? "vertical" : "horizontal") + (p.Photo ? " photo" : "");
+            if (!groups.TryGetValue(key, out var g)) groups[key] = g = new Score();
+            g.Add(s);
+            total.Add(s);
+        }
+        Console.WriteLine($"== {name}");
+        foreach (var (k, g) in groups.OrderBy(x => x.Key)) Console.WriteLine($"   {k,-17} {g}");
+        Console.WriteLine($"   {"all",-17} {total}");
+        return total;
+    }
+
+    /// <summary>Today's reader text: every OCR line on its own line.</summary>
+    public static string JoinNewlines(OcrResult r) => string.Join("\n", r.Lines.Select(l => l.Text.Trim()).Where(t => t.Length > 0));
+}
