@@ -93,7 +93,13 @@ public interface ISrsScheduler
 /// <summary>Raw OCR output in reading order. Box: 4 points clockwise from top-left, image px.</summary>
 public sealed record OcrResult(int Width, int Height, IReadOnlyList<OcrResultLine> Lines);
 
-public sealed record OcrResultLine(double[][] Box, string Text, bool Vertical, double Score);
+/// <param name="Chars">One box per character of <paramref name="Text"/> located in the image (see
+/// Kotoba.Ocr.CharLayout); null when not computed, then the line box is split evenly.</param>
+public sealed record OcrResultLine(double[][] Box, string Text, bool Vertical, double Score, IReadOnlyList<OcrChar>? Chars = null);
+
+/// <summary>Where one recognised character sits: its box (4 points, clockwise from top-left) and the
+/// run (column of vertical text, row of horizontal text) it belongs to within its line or block.</summary>
+public sealed record OcrChar(double[][] Box, int Run);
 
 public interface IOcrEngine
 {

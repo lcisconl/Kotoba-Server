@@ -69,7 +69,8 @@ public sealed record SourceSummary(
     ArticleDifficulty? Difficulty,
     bool HasImage);
 
-public sealed record OcrLine(double[][] Box, string Text, int Start, int End, bool Vertical);
+/// <param name="Chars">Per-character boxes from OCR (internal: used to cut token boxes, never sent).</param>
+public sealed record OcrLine(double[][] Box, string Text, int Start, int End, bool Vertical, [property: JsonIgnore] IReadOnlyList<OcrChar>? Chars = null);
 
 public sealed record AnalysisImage(int Width, int Height, IReadOnlyList<OcrLine> Lines);
 

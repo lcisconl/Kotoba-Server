@@ -244,22 +244,19 @@ public sealed class AnalysisService(ITextAnalyzer analyzer, DictionaryService di
             if (sb.Length > 0) sb.Append('\n');
             var start = sb.Length;
             sb.Append(text);
-            lines.Add(new OcrLine(l.Box, text, start, sb.Length, l.Vertical));
+            // Located character boxes only when they still match the (trimmed) text one to one.
+            lines.Add(new OcrLine(l.Box, text, start, sb.Length, l.Vertical, l.Chars?.Count == text.Length ? l.Chars : null));
         }
         return (sb.ToString(), lines);
     }
 
-    private static double[] Lerp(double[] a, double[] b, double t) => [Math.Round(a[0] + (b[0] - a[0]) * t, 1), Math.Round(a[1] + (b[1] - a[1]) * t, 1)];
-
     /// <summary>The part of a line quad covering characters [a, b) (fractions of the line), split along its long axis.</summary>
-    public static double[][] SubQuad(OcrLine line, double a, double b)
-    {
-        var p = line.Box;
-        return line.Vertical
-            ? [Lerp(p[0], p[3], a), Lerp(p[1], p[2], a), Lerp(p[1], p[2], b), Lerp(p[0], p[3], b)]
-            : [Lerp(p[0], p[1], a), Lerp(p[0], p[1], b), Lerp(p[3], p[2], b), Lerp(p[3], p[2], a)];
-    }
+    public static double[][] SubQuad(OcrLine line, double a, double b) => OcrBoxes.SubQuad(line.Box, line.Vertical, a, b);
 
+    /// <summary>
+    /// Token boxes from the OCR lines a token overlaps: the located character boxes (merged per
+    /// column / row) when the worker computed them, else an even split of the line box.
+    /// </summary>
     public static List<Sentence> AttachBoxes(IReadOnlyList<Sentence> sentences, IReadOnlyList<OcrLine> lines)
     {
         List<double[][]>? BoxesFor(int start, int end)
@@ -268,10 +265,9 @@ public sealed class AnalysisService(ITextAnalyzer analyzer, DictionaryService di
             foreach (var l in lines)
             {
                 if (end <= l.Start || start >= l.End) continue;
-                var len = Math.Max(1, l.End - l.Start);
-                var a = Math.Clamp((double)(Math.Max(start, l.Start) - l.Start) / len, 0, 1);
-                var b = Math.Clamp((double)(Math.Min(end, l.End) - l.Start) / len, 0, 1);
-                (boxes ??= []).Add(SubQuad(l, a, b));
+                var from = Math.Max(start, l.Start) - l.Start;
+                var to = Math.Min(end, l.End) - l.Start;
+                (boxes ??= []).AddRange(OcrBoxes.ForChars(l.Box, l.Vertical, l.End - l.Start, l.Chars, from, to));
             }
             return boxes;
         }

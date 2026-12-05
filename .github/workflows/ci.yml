@@ -24,6 +24,8 @@ jobs:
         run: dotnet test --project tests/Kotoba.Srs.Tests -c Release --no-build
       - name: Test (text analysis)
         run: dotnet test --project tests/Kotoba.Text.Tests -c Release --no-build
+      - name: Test (OCR character layout)
+        run: dotnet test --project tests/Kotoba.Ocr.Tests -c Release --no-build
       - name: Validate compose files
         run: |
           cp .env.example .env

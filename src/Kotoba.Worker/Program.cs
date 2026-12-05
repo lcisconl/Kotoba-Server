@@ -71,6 +71,7 @@ public sealed class OcrJobHandler(KotobaDb db, WorkerPaths paths, Lazy<IOcrEngin
             var result = src.OcrMode == "manga"
                 ? await manga.Value.RecognizeAsync(path, ct)
                 : await ocr.Value.RecognizeAsync(path, ct);
+            result = LocateChars(result, path, sourceId);
             logger.LogInformation("OCR source {Source} ({Mode}): {Lines} lines in {Ms} ms", sourceId, src.OcrMode, result.Lines.Count, (DateTimeOffset.UtcNow - started).TotalMilliseconds);
             if (result.Lines.Count == 0) throw new PermanentJobFailure("图片中没有识别到文字");
             src.Ocr = JsonSerializer.Serialize(result, KotobaJson.Options);
@@ -83,6 +84,21 @@ public sealed class OcrJobHandler(KotobaDb db, WorkerPaths paths, Lazy<IOcrEngin
             await db.Sources.Where(s => s.Id == sourceId)
                 .ExecuteUpdateAsync(u => u.SetProperty(s => s.Status, "failed").SetProperty(s => s.Error, e.Message), CancellationToken.None);
             throw;
+        }
+    }
+
+    /// <summary>Per-character boxes for the token highlights; on any failure the lines keep the even split.</summary>
+    private OcrResult LocateChars(OcrResult result, string path, long sourceId)
+    {
+        try
+        {
+            using var page = OpenCvSharp.Cv2.ImRead(path, OpenCvSharp.ImreadModes.Color);
+            return page.Empty() ? result : Kotoba.Ocr.CharLayout.Refine(result, page);
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            logger.LogWarning(e, "Character layout failed for source {Source}", sourceId);
+            return result;
         }
     }
 }

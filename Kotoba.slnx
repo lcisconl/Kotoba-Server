@@ -11,6 +11,7 @@
     <Project Path="src/Kotoba.Worker/Kotoba.Worker.csproj" />
   </Folder>
   <Folder Name="/tests/">
+    <Project Path="tests/Kotoba.Ocr.Tests/Kotoba.Ocr.Tests.csproj" />
     <Project Path="tests/Kotoba.Srs.Tests/Kotoba.Srs.Tests.csproj" />
     <Project Path="tests/Kotoba.Text.Tests/Kotoba.Text.Tests.csproj" />
   </Folder>
