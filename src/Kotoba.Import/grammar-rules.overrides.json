@@ -1,0 +1,817 @@
+[
+  {
+    "slug": "N5:い-Adjective: Negative Polite Form",
+    "note": "おいしくないです / おいしくありません",
+    "rules": [
+      {
+        "segments": [
+          {
+            "elements": [
+              {
+                "pos": [
+                  "形容詞"
+                ],
+                "cForm": [
+                  "連用形"
+                ]
+              },
+              {
+                "lemma": [
+                  "ない",
+                  "無い",
+                  "ず",
+                  "ぬ"
+                ],
+                "pos": [
+                  "助動詞",
+                  "形容詞"
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "slug": "N5:まあまあ～ (maa maa～)",
+    "rules": [
+      {
+        "segments": [
+          {
+            "elements": [
+              {
+                "lemma": [
+                  "まあまあ"
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "slug": "N4:Verb させる (Verb-saseru)",
+    "note": "causative: 食べさせる (させる), 行かせる (せる)",
+    "rules": [
+      {
+        "segments": [
+          {
+            "elements": [
+              {
+                "lemma": [
+                  "せる",
+                  "させる"
+                ],
+                "pos": [
+                  "助動詞"
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "slug": "N4:Verb させられる (Verb-saserareru)",
+    "note": "causative-passive",
+    "rules": [
+      {
+        "segments": [
+          {
+            "elements": [
+              {
+                "lemma": [
+                  "せる",
+                  "させる"
+                ],
+                "pos": [
+                  "助動詞"
+                ]
+              },
+              {
+                "lemma": [
+                  "れる",
+                  "られる"
+                ],
+                "pos": [
+                  "助動詞"
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "slug": "N4:Verb られる (〜rareru)",
+    "note": "passive/potential: 食べられる (られる), 書かれる (れる)",
+    "rules": [
+      {
+        "segments": [
+          {
+            "elements": [
+              {
+                "lemma": [
+                  "れる",
+                  "られる"
+                ],
+                "pos": [
+                  "助動詞"
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "slug": "N4:～させてください (〜sasete kudasai)",
+    "rules": [
+      {
+        "segments": [
+          {
+            "elements": [
+              {
+                "lemma": [
+                  "せる",
+                  "させる"
+                ],
+                "pos": [
+                  "助動詞"
+                ]
+              },
+              {
+                "lemma": [
+                  "て"
+                ],
+                "pos": [
+                  "助詞"
+                ]
+              },
+              {
+                "lemma": [
+                  "下さる"
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "slug": "N4:Verb ようと思う (Verb-you to omou)",
+    "note": "volitional: 食べよう (よう), 行こう (う)",
+    "rules": [
+      {
+        "segments": [
+          {
+            "elements": [
+              {
+                "pos": [
+                  "動詞",
+                  "助動詞",
+                  "形容詞"
+                ],
+                "cForm": [
+                  "意志推量形"
+                ]
+              },
+              {
+                "lemma": [
+                  "と"
+                ],
+                "pos": [
+                  "助詞"
+                ]
+              },
+              {
+                "lemma": [
+                  "思う"
+                ],
+                "pos": [
+                  "動詞"
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "slug": "N3:～ようとしない (〜you to shinai)",
+    "rules": [
+      {
+        "segments": [
+          {
+            "elements": [
+              {
+                "pos": [
+                  "動詞",
+                  "助動詞",
+                  "形容詞"
+                ],
+                "cForm": [
+                  "意志推量形"
+                ]
+              },
+              {
+                "lemma": [
+                  "と"
+                ],
+                "pos": [
+                  "助詞"
+                ]
+              },
+              {
+                "lemma": [
+                  "為る"
+                ],
+                "pos": [
+                  "動詞"
+                ]
+              },
+              {
+                "lemma": [
+                  "ない",
+                  "無い",
+                  "ず",
+                  "ぬ"
+                ],
+                "pos": [
+                  "助動詞",
+                  "形容詞"
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "slug": "N3:～られた (〜rareta)",
+    "rules": [
+      {
+        "segments": [
+          {
+            "elements": [
+              {
+                "lemma": [
+                  "れる",
+                  "られる"
+                ],
+                "pos": [
+                  "助動詞"
+                ]
+              },
+              {
+                "lemma": [
+                  "た"
+                ],
+                "pos": [
+                  "助動詞"
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "slug": "N3:だけど (dakedo)",
+    "note": "sentence-initial だけど or だ + けど; the source's examples show plain けど",
+    "rules": [
+      {
+        "segments": [
+          {
+            "elements": [
+              {
+                "surface": [
+                  "だけど"
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "segments": [
+          {
+            "elements": [
+              {
+                "surface": [
+                  "だ"
+                ],
+                "pos": [
+                  "助動詞"
+                ]
+              },
+              {
+                "surface": [
+                  "けど"
+                ],
+                "pos": [
+                  "助詞"
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "slug": "N3:～めったにない (〜metta ni nai)",
+    "rules": [
+      {
+        "maxGap": 6,
+        "segments": [
+          {
+            "elements": [
+              {
+                "lemma": [
+                  "滅多"
+                ]
+              },
+              {
+                "lemma": [
+                  "だ"
+                ],
+                "cForm": [
+                  "連用形-ニ"
+                ]
+              }
+            ]
+          },
+          {
+            "elements": [
+              {
+                "lemma": [
+                  "ない",
+                  "無い",
+                  "ず",
+                  "ぬ"
+                ],
+                "pos": [
+                  "助動詞",
+                  "形容詞"
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "slug": "N3:～ことだ (〜koto da)",
+    "note": "advice 〜ことだ follows a verb or adjective; 「反応のことだ」 (= it means the reaction) is not this point",
+    "rules": [
+      {
+        "segments": [
+          {
+            "elements": [
+              {
+                "lemma": [
+                  "事"
+                ],
+                "pos": [
+                  "名詞"
+                ]
+              },
+              {
+                "lemma": [
+                  "だ"
+                ],
+                "pos": [
+                  "助動詞"
+                ]
+              }
+            ]
+          }
+        ],
+        "before": {
+          "pos": [
+            "動詞",
+            "助動詞",
+            "形容詞"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "slug": "N2:A。すると B。(~suruto)",
+    "rules": [
+      {
+        "atStart": true,
+        "segments": [
+          {
+            "elements": [
+              {
+                "surface": [
+                  "すると"
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "atStart": true,
+        "segments": [
+          {
+            "elements": [
+              {
+                "surface": [
+                  "する"
+                ],
+                "lemma": [
+                  "為る"
+                ]
+              },
+              {
+                "lemma": [
+                  "と"
+                ],
+                "pos": [
+                  "助詞"
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "slug": "N2:A。だって B。(Datte~)",
+    "rules": [
+      {
+        "atStart": true,
+        "segments": [
+          {
+            "elements": [
+              {
+                "surface": [
+                  "だって"
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "segments": [
+          {
+            "elements": [
+              {
+                "surface": [
+                  "だ"
+                ]
+              },
+              {
+                "surface": [
+                  "って"
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "slug": "N1:A うが B うが (A uga B uga)",
+    "rules": [
+      {
+        "maxGap": 8,
+        "segments": [
+          {
+            "elements": [
+              {
+                "pos": [
+                  "動詞",
+                  "助動詞",
+                  "形容詞"
+                ],
+                "cForm": [
+                  "意志推量形"
+                ]
+              },
+              {
+                "lemma": [
+                  "が"
+                ],
+                "pos": [
+                  "助詞"
+                ]
+              }
+            ]
+          },
+          {
+            "elements": [
+              {
+                "pos": [
+                  "動詞",
+                  "助動詞",
+                  "形容詞"
+                ],
+                "cForm": [
+                  "意志推量形"
+                ]
+              },
+              {
+                "lemma": [
+                  "が"
+                ],
+                "pos": [
+                  "助詞"
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "slug": "N1:Verb ようが Verb るまいが (Verb you ga Verb ru mai ga)",
+    "rules": [
+      {
+        "maxGap": 8,
+        "segments": [
+          {
+            "elements": [
+              {
+                "pos": [
+                  "動詞",
+                  "助動詞",
+                  "形容詞"
+                ],
+                "cForm": [
+                  "意志推量形"
+                ]
+              },
+              {
+                "lemma": [
+                  "が"
+                ],
+                "pos": [
+                  "助詞"
+                ]
+              }
+            ]
+          },
+          {
+            "elements": [
+              {
+                "lemma": [
+                  "まい"
+                ],
+                "pos": [
+                  "助動詞"
+                ]
+              },
+              {
+                "lemma": [
+                  "が"
+                ],
+                "pos": [
+                  "助詞"
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "slug": "N1:Verb ようと Verbる まいと (Verb you to Verb ru mai to)",
+    "rules": [
+      {
+        "maxGap": 8,
+        "segments": [
+          {
+            "elements": [
+              {
+                "pos": [
+                  "動詞",
+                  "助動詞",
+                  "形容詞"
+                ],
+                "cForm": [
+                  "意志推量形"
+                ]
+              },
+              {
+                "lemma": [
+                  "と"
+                ],
+                "pos": [
+                  "助詞"
+                ]
+              }
+            ]
+          },
+          {
+            "elements": [
+              {
+                "lemma": [
+                  "まい"
+                ],
+                "pos": [
+                  "助動詞"
+                ]
+              },
+              {
+                "lemma": [
+                  "と"
+                ],
+                "pos": [
+                  "助詞"
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "slug": "N1:Verb ようか Verbるまいか (Verb you ka Verb ru mai ka)",
+    "rules": [
+      {
+        "maxGap": 8,
+        "segments": [
+          {
+            "elements": [
+              {
+                "pos": [
+                  "動詞",
+                  "助動詞",
+                  "形容詞"
+                ],
+                "cForm": [
+                  "意志推量形"
+                ]
+              },
+              {
+                "lemma": [
+                  "か"
+                ],
+                "pos": [
+                  "助詞"
+                ]
+              }
+            ]
+          },
+          {
+            "elements": [
+              {
+                "lemma": [
+                  "まい"
+                ],
+                "pos": [
+                  "助動詞"
+                ]
+              },
+              {
+                "lemma": [
+                  "か"
+                ],
+                "pos": [
+                  "助詞"
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "slug": "N1:どんなに～うが (donna ni ～ u ga)",
+    "rules": [
+      {
+        "maxGap": 10,
+        "segments": [
+          {
+            "elements": [
+              {
+                "lemma": [
+                  "どんな"
+                ]
+              },
+              {
+                "lemma": [
+                  "だ"
+                ],
+                "cForm": [
+                  "連用形-ニ"
+                ]
+              }
+            ]
+          },
+          {
+            "elements": [
+              {
+                "pos": [
+                  "動詞",
+                  "助動詞",
+                  "形容詞"
+                ],
+                "cForm": [
+                  "意志推量形"
+                ]
+              },
+              {
+                "lemma": [
+                  "が",
+                  "と"
+                ],
+                "pos": [
+                  "助詞"
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "slug": "N1:Verb ようにも (〜you ni mo)",
+    "rules": [
+      {
+        "segments": [
+          {
+            "elements": [
+              {
+                "pos": [
+                  "動詞",
+                  "助動詞",
+                  "形容詞"
+                ],
+                "cForm": [
+                  "意志推量形"
+                ]
+              },
+              {
+                "lemma": [
+                  "に"
+                ],
+                "pos": [
+                  "助詞"
+                ]
+              },
+              {
+                "lemma": [
+                  "も"
+                ],
+                "pos": [
+                  "助詞"
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "slug": "N1:Noun+のいかんだ (Noun no ikan da)",
+    "rules": [
+      {
+        "segments": [
+          {
+            "elements": [
+              {
+                "lemma": [
+                  "の"
+                ],
+                "pos": [
+                  "助詞"
+                ]
+              },
+              {
+                "lemma": [
+                  "如何"
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+]

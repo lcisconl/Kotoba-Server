@@ -1,0 +1,310 @@
+{
+  "version": 1,
+  "description": "Dictionaries and models Kotoba needs at runtime. Paths are relative to the data root (G:\\Kotoba\\data in dev, /srv/kotoba/data on the NAS). sha256 null = upstream file changes over time (pinned by date only).",
+  "files": [
+    {
+      "id": "unidic-cwj-202512",
+      "url": "https://clrd.ninjal.ac.jp/unidic_archive/2512/unidic-cwj-202512.zip",
+      "dest": "downloads/unidic-cwj-202512.zip",
+      "size": 696086447,
+      "sha256": "d94216b589d15d05c408ed59abc5259086703ebbac14e225b5314e4cd106c4db",
+      "extract": {
+        "type": "zip-files",
+        "to": "dict/unidic-cwj-202512",
+        "files": [
+          "sys.dic",
+          "matrix.bin",
+          "char.bin",
+          "unk.dic",
+          "dicrc",
+          "rewrite.def"
+        ]
+      },
+      "deleteAfterExtract": true,
+      "license": "UniDic: GPL-2.0 / LGPL-2.1 / BSD-3-Clause (triple licence; Kotoba uses the BSD option)",
+      "notes": "NINJAL UniDic CWJ 2025-12 (lightweight zip). Fallback: unidic-cwj-3.1.1."
+    },
+    {
+      "id": "jmdict-eng",
+      "url": "https://github.com/scriptin/jmdict-simplified/releases/download/3.6.2%2B20261201004531/jmdict-eng-3.6.2%2B20261201004531.json.tgz",
+      "dest": "downloads/jmdict-eng.json.tgz",
+      "size": 11576924,
+      "sha256": "7cfd77275c340adce8bd71041a6f5d36a3f27c8b459f7a650c8f74b87ce0c5c1",
+      "extract": {
+        "type": "tgz-single",
+        "to": "dict/jmdict/jmdict-eng.json"
+      },
+      "license": "JMdict © EDRDG, CC BY-SA 4.0",
+      "notes": "jmdict-simplified 3.6.2+20261201004531"
+    },
+    {
+      "id": "kanjidic2-en",
+      "url": "https://github.com/scriptin/jmdict-simplified/releases/download/3.6.2%2B20261201004531/kanjidic2-en-3.6.2%2B20261201004531.json.tgz",
+      "dest": "downloads/kanjidic2-en.json.tgz",
+      "size": 1253439,
+      "sha256": "64e33c490c43b02fe0b8a07cff22a0dfe734f684e2cc31cb772326bc7ff3c0d0",
+      "extract": {
+        "type": "tgz-single",
+        "to": "dict/jmdict/kanjidic2-en.json"
+      },
+      "license": "KANJIDIC2 © EDRDG, CC BY-SA 4.0"
+    },
+    {
+      "id": "kradfile",
+      "url": "https://github.com/scriptin/jmdict-simplified/releases/download/3.6.2%2B20261201004531/kradfile-3.6.2%2B20261201004531.json.tgz",
+      "dest": "downloads/kradfile.json.tgz",
+      "size": 106126,
+      "sha256": "56850ca85fbaafcbc73fd05fa5038929b3801e46bddecea663ee5e2296f44c4d",
+      "extract": {
+        "type": "tgz-single",
+        "to": "dict/jmdict/kradfile.json"
+      },
+      "license": "KRADFILE © EDRDG, CC BY-SA 4.0"
+    },
+    {
+      "id": "tomoshi",
+      "url": "https://github.com/tomoshi-app/tomoshi-dict-data/releases/download/v2026-11-16/tomoshi-dict-open.db.zst",
+      "dest": "dict/tomoshi/tomoshi-dict-open.db.zst",
+      "size": 89812846,
+      "sha256": "793d26a8963bff8b4dc39e83190d6f1608449f25aa5a8b5f9163c44e8c39b684",
+      "license": "Tomoshi open dictionary data (Y1Z): CC BY-SA 4.0 (kanji_strokes table CC BY-SA 3.0)",
+      "notes": "zstd-compressed SQLite (690 MB raw); the importer decompresses it."
+    },
+    {
+      "id": "kaikki-zh-ja",
+      "url": "https://kaikki.org/zhwiktionary/%E6%97%A5%E8%AF%AD/kaikki.org-dictionary-%E6%97%A5%E8%AF%AD.jsonl",
+      "dest": "dict/wiktionary/kaikki-zh-ja.jsonl",
+      "size": 36216746,
+      "sha256": null,
+      "license": "Wiktionary (Chinese edition) via kaikki.org/wiktextract: CC BY-SA 4.0 / GFDL",
+      "notes": "Japanese entries of the Chinese Wiktionary; regenerated weekly upstream."
+    },
+    {
+      "id": "tatoeba-jpn",
+      "url": "https://downloads.tatoeba.org/exports/per_language/jpn/jpn_sentences.tsv.bz2",
+      "dest": "dict/tatoeba/jpn_sentences.tsv.bz2",
+      "size": 3419139,
+      "sha256": null,
+      "license": "Tatoeba, CC BY 2.0 FR"
+    },
+    {
+      "id": "tatoeba-cmn",
+      "url": "https://downloads.tatoeba.org/exports/per_language/cmn/cmn_sentences.tsv.bz2",
+      "dest": "dict/tatoeba/cmn_sentences.tsv.bz2",
+      "size": 1261543,
+      "sha256": null,
+      "license": "Tatoeba, CC BY 2.0 FR"
+    },
+    {
+      "id": "tatoeba-links",
+      "url": "https://downloads.tatoeba.org/exports/per_language/jpn/jpn-cmn_links.tsv.bz2",
+      "dest": "dict/tatoeba/jpn-cmn_links.tsv.bz2",
+      "size": 100357,
+      "sha256": null,
+      "license": "Tatoeba, CC BY 2.0 FR"
+    },
+    {
+      "id": "jlpt-n1",
+      "url": "https://raw.githubusercontent.com/stephenmk/yomitan-jlpt-vocab/b062d4e38c4bdd0950ae1d4ec55f04b176182e03/original_data/n1.csv",
+      "dest": "dict/jlpt/n1.csv",
+      "size": 199103,
+      "sha256": "7a58f0584e9ec2b0299ccb9b109f3bd03e08b90d129a714307c0a1cb72f07b32",
+      "license": "JLPT lists by Jonathan Waller (tanos.co.uk), CC BY; JMdict mapping by stephenmk, CC BY-SA 4.0"
+    },
+    {
+      "id": "jlpt-n2",
+      "url": "https://raw.githubusercontent.com/stephenmk/yomitan-jlpt-vocab/b062d4e38c4bdd0950ae1d4ec55f04b176182e03/original_data/n2.csv",
+      "dest": "dict/jlpt/n2.csv",
+      "size": 95356,
+      "sha256": "42a4413326e857d701dc9659b2711637ab612304a339fe0d09f4f0f042d3a214",
+      "license": "as jlpt-n1"
+    },
+    {
+      "id": "jlpt-n3",
+      "url": "https://raw.githubusercontent.com/stephenmk/yomitan-jlpt-vocab/b062d4e38c4bdd0950ae1d4ec55f04b176182e03/original_data/n3.csv",
+      "dest": "dict/jlpt/n3.csv",
+      "size": 88623,
+      "sha256": "bd4d68c59cfee861351e1bdf9d99818e434392201eabbed4d3657225fe53a3ac",
+      "license": "as jlpt-n1"
+    },
+    {
+      "id": "jlpt-n4",
+      "url": "https://raw.githubusercontent.com/stephenmk/yomitan-jlpt-vocab/b062d4e38c4bdd0950ae1d4ec55f04b176182e03/original_data/n4.csv",
+      "dest": "dict/jlpt/n4.csv",
+      "size": 24772,
+      "sha256": "a14dcc7fdc02259b22331a486c6ff66df74c16472c8aeb5a0ebe7e5fa8ee8eb4",
+      "license": "as jlpt-n1"
+    },
+    {
+      "id": "jlpt-n5",
+      "url": "https://raw.githubusercontent.com/stephenmk/yomitan-jlpt-vocab/b062d4e38c4bdd0950ae1d4ec55f04b176182e03/original_data/n5.csv",
+      "dest": "dict/jlpt/n5.csv",
+      "size": 24010,
+      "sha256": "07dc6f197b51cc076c65c3c9f23218d10c2b67f76545f5c1c4d9e3750495533a",
+      "license": "as jlpt-n1"
+    },
+    {
+      "id": "kanjium-accents",
+      "url": "https://raw.githubusercontent.com/mifunetoshiro/kanjium/9ebca4589565c696e7c39e089e2e928ad65f678c/data/source_files/raw/accents.txt",
+      "dest": "dict/kanjium/accents.txt",
+      "size": 3226405,
+      "sha256": "8bd0dd127dab32ceec94cb03ab1ba6b68858ea73421dfa1731af2f373deb4f20",
+      "license": "Kanjium (mifunetoshiro), CC BY-SA 4.0"
+    },
+    {
+      "id": "wordfreq-ja",
+      "url": "https://raw.githubusercontent.com/rspeer/wordfreq/912caf64b657478d1dff1138efdc078947d54bb1/wordfreq/data/large_ja.msgpack.gz",
+      "dest": "dict/wordfreq/large_ja.msgpack.gz",
+      "size": 1217884,
+      "sha256": "e6ab743b939c1802fc03791f1d58dee2861e822ceecdcdee3f0e05b863ef26d8",
+      "license": "wordfreq data (Robyn Speer), CC BY-SA 4.0; includes SUBTLEX, OpenSubtitles, Google Books Ngrams data"
+    },
+    {
+      "id": "grammar-n5",
+      "url": "https://raw.githubusercontent.com/tristcoil/hanabira.org-japanese-content/1462bb37f0eb229fea58a18eb4855428bdbffa25/grammar_json/grammar_ja_N5_full_alphabetical_0001.json",
+      "dest": "dict/grammar/N5.json",
+      "size": 179611,
+      "sha256": "ea9d6d8821d615b9f49b0695987a433da0d61cb7fded2c03f6b965e37179c84b",
+      "license": "hanabira.org Japanese content, CC BY 4.0 (credit hanabira.org with a link)"
+    },
+    {
+      "id": "grammar-n4",
+      "url": "https://raw.githubusercontent.com/tristcoil/hanabira.org-japanese-content/1462bb37f0eb229fea58a18eb4855428bdbffa25/grammar_json/grammar_ja_N4_full_alphabetical_0001.json",
+      "dest": "dict/grammar/N4.json",
+      "size": 172030,
+      "sha256": "550eb4a2e33d0327d33314d0fb125d381c11707768e51169d56f7affa8474625",
+      "license": "as grammar-n5"
+    },
+    {
+      "id": "grammar-n3",
+      "url": "https://raw.githubusercontent.com/tristcoil/hanabira.org-japanese-content/1462bb37f0eb229fea58a18eb4855428bdbffa25/grammar_json/grammar_ja_N3_full_alphabetical_0001.json",
+      "dest": "dict/grammar/N3.json",
+      "size": 196588,
+      "sha256": "0a3b606050f9b9f9c945dec80e1ca8a2da1777addcfb2506483df98338b07487",
+      "license": "as grammar-n5"
+    },
+    {
+      "id": "grammar-n2",
+      "url": "https://raw.githubusercontent.com/tristcoil/hanabira.org-japanese-content/1462bb37f0eb229fea58a18eb4855428bdbffa25/grammar_json/grammar_ja_N2_full_alphabetical_0001.json",
+      "dest": "dict/grammar/N2.json",
+      "size": 300563,
+      "sha256": "55a4f7ea6ca172f35a4f5894b6c6b21182522818f5c728fcbd27b428b5a150cb",
+      "license": "as grammar-n5"
+    },
+    {
+      "id": "grammar-n1",
+      "url": "https://raw.githubusercontent.com/tristcoil/hanabira.org-japanese-content/1462bb37f0eb229fea58a18eb4855428bdbffa25/grammar_json/grammar_ja_N1_full_alphabetical_0001.json",
+      "dest": "dict/grammar/N1.json",
+      "size": 370544,
+      "sha256": "09c60b090bbf265830f82569d538621c7a7c6d3a10fc178727ca606b4e8a590a",
+      "license": "as grammar-n5"
+    },
+    {
+      "id": "ppocr-v6-small-det",
+      "url": "https://huggingface.co/PaddlePaddle/PP-OCRv6_small_det_onnx/resolve/28fe5895c24fd108c19eb3e8479f4ab385fbfc62/inference.onnx",
+      "dest": "models/ppocr/PP-OCRv6_small_det/inference.onnx",
+      "size": 9880512,
+      "sha256": "d73e0058b7a8086bbd57f3d10b8bcd4ff95363f67e06e2762b5e814fe9c9410e",
+      "license": "PaddleOCR models, Apache-2.0"
+    },
+    {
+      "id": "ppocr-v6-small-det-yml",
+      "url": "https://huggingface.co/PaddlePaddle/PP-OCRv6_small_det_onnx/resolve/28fe5895c24fd108c19eb3e8479f4ab385fbfc62/inference.yml",
+      "dest": "models/ppocr/PP-OCRv6_small_det/inference.yml",
+      "size": 885,
+      "sha256": "193f435274bf9f0b5f71a929bbfbcf148282df7e633b34e7c373e8f44741b516",
+      "license": "Apache-2.0"
+    },
+    {
+      "id": "ppocr-v6-small-rec",
+      "url": "https://huggingface.co/PaddlePaddle/PP-OCRv6_small_rec_onnx/resolve/b8f84f0b80c529de40b4fbb3544b84fa7233a513/inference.onnx",
+      "dest": "models/ppocr/PP-OCRv6_small_rec/inference.onnx",
+      "size": 21159378,
+      "sha256": "5435fd747c9e0efe15a96d0b378d5bd157e9492ed8fd80edf08f30d02fa24634",
+      "license": "Apache-2.0"
+    },
+    {
+      "id": "ppocr-v6-small-rec-yml",
+      "url": "https://huggingface.co/PaddlePaddle/PP-OCRv6_small_rec_onnx/resolve/b8f84f0b80c529de40b4fbb3544b84fa7233a513/inference.yml",
+      "dest": "models/ppocr/PP-OCRv6_small_rec/inference.yml",
+      "size": 150579,
+      "sha256": "ab078671bb49f06228eadccd34f1bb501e157f7a047095ffb943ba81512c77d1",
+      "license": "Apache-2.0"
+    },
+    {
+      "id": "ppocr-v6-medium-rec",
+      "url": "https://huggingface.co/PaddlePaddle/PP-OCRv6_medium_rec_onnx/resolve/50c7eacafc52fa7bcf4194e8cd08e46f8558504b/inference.onnx",
+      "dest": "models/ppocr/PP-OCRv6_medium_rec/inference.onnx",
+      "size": 76554979,
+      "sha256": "9c09abf0957f7968c7586464b7397b84ad2387a0497a351af40e9acc71b673ba",
+      "license": "Apache-2.0",
+      "notes": "A/B candidate for the accuracy gate"
+    },
+    {
+      "id": "ppocr-v6-medium-rec-yml",
+      "url": "https://huggingface.co/PaddlePaddle/PP-OCRv6_medium_rec_onnx/resolve/50c7eacafc52fa7bcf4194e8cd08e46f8558504b/inference.yml",
+      "dest": "models/ppocr/PP-OCRv6_medium_rec/inference.yml",
+      "size": 150580,
+      "sha256": "991b700facf5b50a7de193468207d5f4255b538dde0d312ae3b7c7a9b6873129",
+      "license": "Apache-2.0"
+    },
+    {
+      "id": "ppocr-textline-ori",
+      "url": "https://huggingface.co/PaddlePaddle/PP-LCNet_x1_0_textline_ori_onnx/resolve/7fdcf3cf7061163eda7183b224aa334bd33068f7/inference.onnx",
+      "dest": "models/ppocr/PP-LCNet_x1_0_textline_ori/inference.onnx",
+      "size": 6777816,
+      "sha256": "38aa97cd4be591e0ad304e659f07ba30d946f27a63315433f6659c69c8778345",
+      "license": "Apache-2.0"
+    },
+    {
+      "id": "ppocr-textline-ori-yml",
+      "url": "https://huggingface.co/PaddlePaddle/PP-LCNet_x1_0_textline_ori_onnx/resolve/7fdcf3cf7061163eda7183b224aa334bd33068f7/inference.yml",
+      "dest": "models/ppocr/PP-LCNet_x1_0_textline_ori/inference.yml",
+      "size": 735,
+      "sha256": "8d5120d0e1a30a9df7ed46aa9119da3796ed066777089d1c1d705f132d5e90f9",
+      "license": "Apache-2.0"
+    },
+    {
+      "id": "manga-ocr-encoder",
+      "url": "https://huggingface.co/onnx-community/manga-ocr-base-ONNX/resolve/f9023406bb2f6b17df67bc4a327c56ecd20611f0/onnx/encoder_model.onnx",
+      "dest": "models/manga-ocr/encoder_model.onnx",
+      "size": 343377067,
+      "sha256": "df35f64c2400ea860c70a2d06f2a1f99892374a78c89fcf35308076557a3863f",
+      "license": "manga-ocr (kha-white), Apache-2.0; trained on Manga109-s"
+    },
+    {
+      "id": "manga-ocr-decoder",
+      "url": "https://huggingface.co/onnx-community/manga-ocr-base-ONNX/resolve/f9023406bb2f6b17df67bc4a327c56ecd20611f0/onnx/decoder_model.onnx",
+      "dest": "models/manga-ocr/decoder_model.onnx",
+      "size": 117445718,
+      "sha256": "31ca14d6dee6b3966144e128d0481d5a91f5083cbced81fe7a9571713fa50cd4",
+      "license": "Apache-2.0"
+    },
+    {
+      "id": "manga-ocr-vocab",
+      "url": "https://huggingface.co/kha-white/manga-ocr-base/resolve/aa6573bd10b0d446cbf622e29c3e084914df9741/vocab.txt",
+      "dest": "models/manga-ocr/vocab.txt",
+      "size": 24072,
+      "sha256": "344fbb6b8bf18c57839e924e2c9365434697e0227fac00b88bb4899b78aa594d",
+      "license": "Apache-2.0"
+    },
+    {
+      "id": "comic-detector",
+      "url": "https://huggingface.co/ogkalu/comic-text-and-bubble-detector/resolve/16e8a622f91fabc6b5b65c96d32d1183f8843546/detector.onnx",
+      "dest": "models/comic-detector/detector.onnx",
+      "size": 168481531,
+      "sha256": "065744e91c0594ad8663aa8b870ce3fb27222942eded5a3cc388ce23421bd195",
+      "license": "ogkalu/comic-text-and-bubble-detector, Apache-2.0"
+    },
+    {
+      "id": "qwen3-4b-instruct",
+      "url": "https://huggingface.co/unsloth/Qwen3-4B-Instruct-2507-GGUF/resolve/a06e946bb6b655725eafa393f4a9745d460374c9/Qwen3-4B-Instruct-2507-Q4_K_M.gguf",
+      "dest": "models/llm/Qwen3-4B-Instruct-2507-Q4_K_M.gguf",
+      "size": 2497281120,
+      "sha256": "3605803b982cb64aead44f6c1b2ae36e3acdb41d8e46c8a94c6533bc4c67e597",
+      "optional": true,
+      "license": "Qwen3 (Alibaba), Apache-2.0",
+      "notes": "Only needed by the llama container on the NAS (AI glosses / example translation)."
+    }
+  ]
+}

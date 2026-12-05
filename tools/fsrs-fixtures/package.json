@@ -1,0 +1,8 @@
+{
+  "name": "kotoba-fsrs-fixtures",
+  "private": true,
+  "type": "module",
+  "description": "Generates golden FSRS-6 review sequences with ts-fsrs 6.0.1 for Kotoba.Srs tests (dev only).",
+  "scripts": { "generate": "node generate.mjs ../../tests/Kotoba.Srs.Tests/fixtures/fsrs6-golden.json" },
+  "dependencies": { "ts-fsrs": "6.0.1" }
+}

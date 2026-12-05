@@ -1,0 +1,31 @@
+# Build and unit tests on every push to main and every pull request.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-dotnet@v5
+        with:
+          global-json-file: global.json
+      - name: Build
+        run: dotnet build Kotoba.slnx -c Release
+      # Kotoba.Text.Tests needs the provisioned UniDic/JMdict data and skips itself without it.
+      - name: Test (FSRS golden fixtures)
+        run: dotnet test --project tests/Kotoba.Srs.Tests -c Release --no-build
+      - name: Test (text analysis)
+        run: dotnet test --project tests/Kotoba.Text.Tests -c Release --no-build
+      - name: Validate compose files
+        run: |
+          cp .env.example .env
+          docker compose config -q
+          docker compose -f docker-compose.yml -f docker-compose.build.yml config -q

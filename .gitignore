@@ -1,0 +1,17 @@
+# Provisioned data, secrets and local config
+data/
+keys/
+.env
+appsettings.Development.json
+*.log
+
+# .NET
+bin/
+obj/
+*.user
+.vs/
+.idea/
+TestResults/
+
+# Node (tools/smoke, tools/fsrs-fixtures)
+node_modules/

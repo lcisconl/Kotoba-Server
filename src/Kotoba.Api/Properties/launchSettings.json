@@ -1,0 +1,9 @@
+{
+  "profiles": {
+    "Kotoba.Api": {
+      "commandName": "Project",
+      "applicationUrl": "http://0.0.0.0:18090",
+      "environmentVariables": { "ASPNETCORE_ENVIRONMENT": "Development" }
+    }
+  }
+}

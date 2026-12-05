@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>Kotoba.Import</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Kotoba.Core\Kotoba.Core.csproj" />
+    <ProjectReference Include="..\Kotoba.Data\Kotoba.Data.csproj" />
+    <ProjectReference Include="..\Kotoba.Text\Kotoba.Text.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="SmartReader" />
+    <PackageReference Include="ZstdSharp.Port" />
+    <PackageReference Include="SharpCompress" />
+    <PackageReference Include="Microsoft.Data.Sqlite" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Kotoba.Import.Tests" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- Manual grammar rules (GrammarCatalog.DefaultOverridesPath), shipped next to the binaries. -->
+    <None Include="grammar-rules.overrides.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

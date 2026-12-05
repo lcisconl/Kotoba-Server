@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Dev-only: compiles the grammar rules against the provisioned data and writes a per-point report. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Kotoba.Import\Kotoba.Import.csproj" />
+    <ProjectReference Include="..\..\src\Kotoba.Text\Kotoba.Text.csproj" />
+  </ItemGroup>
+</Project>

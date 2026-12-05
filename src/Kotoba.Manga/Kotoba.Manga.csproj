@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>Kotoba.Manga</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Kotoba.Core\Kotoba.Core.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.ML.OnnxRuntime" />
+    <PackageReference Include="OpenCvSharp4" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Kotoba.Manga.Tests" />
+  </ItemGroup>
+</Project>

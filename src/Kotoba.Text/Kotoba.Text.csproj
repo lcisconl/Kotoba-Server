@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>Kotoba.Text</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Kotoba.Core\Kotoba.Core.csproj" />
+    <ProjectReference Include="..\..\third_party\NMeCab\NMeCab.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Kotoba.Text.Tests" />
+  </ItemGroup>
+</Project>

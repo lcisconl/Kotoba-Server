@@ -1,0 +1,6 @@
+# HTTPS in front of the API. With a public domain Caddy gets a Let's Encrypt certificate;
+# for a LAN-only name (kotoba.local) it uses its internal CA ("tls internal").
+{$KOTOBA_DOMAIN} {
+	encode zstd gzip
+	reverse_proxy api:8080
+}

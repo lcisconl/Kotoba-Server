@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>Kotoba.Ocr</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Kotoba.Core\Kotoba.Core.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Sdcb.OpenVINO.PaddleOCR" />
+    <PackageReference Include="Sdcb.OpenVINO" />
+    <PackageReference Include="OpenCvSharp4" />
+  </ItemGroup>
+</Project>

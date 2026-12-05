@@ -1,0 +1,20 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Kotoba.Api/Kotoba.Api.csproj" />
+    <Project Path="src/Kotoba.Core/Kotoba.Core.csproj" />
+    <Project Path="src/Kotoba.Data/Kotoba.Data.csproj" />
+    <Project Path="src/Kotoba.Import/Kotoba.Import.csproj" />
+    <Project Path="src/Kotoba.Manga/Kotoba.Manga.csproj" />
+    <Project Path="src/Kotoba.Ocr/Kotoba.Ocr.csproj" />
+    <Project Path="src/Kotoba.Srs/Kotoba.Srs.csproj" />
+    <Project Path="src/Kotoba.Text/Kotoba.Text.csproj" />
+    <Project Path="src/Kotoba.Worker/Kotoba.Worker.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Kotoba.Srs.Tests/Kotoba.Srs.Tests.csproj" />
+    <Project Path="tests/Kotoba.Text.Tests/Kotoba.Text.Tests.csproj" />
+  </Folder>
+  <Folder Name="/third_party/">
+    <Project Path="third_party/NMeCab/NMeCab.csproj" />
+  </Folder>
+</Solution>

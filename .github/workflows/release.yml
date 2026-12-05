@@ -1,0 +1,132 @@
+# Release: push a tag like v0.1.0 (or v0.2.0-rc.1 for a pre-release) and this workflow
+#   1. runs the build and unit tests,
+#   2. builds the server images and pushes them to GHCR:
+#        ghcr.io/<owner>/kotoba-api:<version>, :<major>.<minor>, :latest
+#        ghcr.io/<owner>/kotoba-worker:<version>, …            (CPU OCR)
+#        ghcr.io/<owner>/kotoba-worker:<version>-gpu, …        (Intel iGPU, OpenVINO GPU plugin)
+#      (pre-releases get only the exact version tag),
+#   3. creates the GitHub release with a deploy bundle (compose files, .env.example pinned to the
+#      version, provisioning scripts).
+name: Release
+
+on:
+  push:
+    tags: ['v*.*.*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-dotnet@v5
+        with:
+          global-json-file: global.json
+      - run: dotnet build Kotoba.slnx -c Release
+      - run: dotnet test --project tests/Kotoba.Srs.Tests -c Release --no-build
+      - run: dotnet test --project tests/Kotoba.Text.Tests -c Release --no-build
+
+  images:
+    needs: test
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - image: kotoba-api
+            dockerfile: docker/api.Dockerfile
+            build-args: ''
+            suffix: ''
+            description: Kotoba API (ASP.NET Core) — also runs migrations and dictionary/grammar imports
+          - image: kotoba-worker
+            dockerfile: docker/worker.Dockerfile
+            build-args: INTEL_GPU=0
+            suffix: ''
+            description: Kotoba OCR worker (PP-OCRv6 / manga-ocr on CPU)
+          - image: kotoba-worker
+            dockerfile: docker/worker.Dockerfile
+            build-args: INTEL_GPU=1
+            suffix: -gpu
+            description: Kotoba OCR worker with the Intel compute runtime (OpenVINO GPU)
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Lower-case owner (GHCR names must be lower case)
+        id: owner
+        run: echo "name=${GITHUB_REPOSITORY_OWNER,,}" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ steps.owner.outputs.name }}/${{ matrix.image }}
+          flavor: |
+            latest=false
+            suffix=${{ matrix.suffix }},onlatest=true
+          tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=raw,value=latest,enable=${{ !contains(github.ref_name, '-') }}
+          labels: |
+            org.opencontainers.image.title=${{ matrix.image }}${{ matrix.suffix }}
+            org.opencontainers.image.description=${{ matrix.description }}
+
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ${{ matrix.dockerfile }}
+          build-args: ${{ matrix.build-args }}
+          platforms: linux/amd64
+          push: true
+          provenance: false
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha,scope=${{ matrix.image }}${{ matrix.suffix }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.image }}${{ matrix.suffix }}
+
+  release:
+    needs: images
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Deploy bundle
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          dir="kotoba-server-${GITHUB_REF_NAME}"
+          mkdir -p "$dir"
+          cp -r docker-compose.yml docker-compose.gpu.yml deploy README.md THIRD-PARTY-NOTICES.md "$dir/"
+          sed "s/^KOTOBA_VERSION=.*/KOTOBA_VERSION=${version}/" .env.example > "$dir/.env.example"
+          tar -czf "$dir.tar.gz" "$dir"
+
+      - name: GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          asset="kotoba-server-${GITHUB_REF_NAME}.tar.gz"
+          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" "$asset" --clobber
+          else
+            flags=()
+            [[ "$GITHUB_REF_NAME" == *-* ]] && flags+=(--prerelease)
+            gh release create "$GITHUB_REF_NAME" "$asset" --title "Kotoba Server ${GITHUB_REF_NAME}" --generate-notes "${flags[@]}"
+          fi

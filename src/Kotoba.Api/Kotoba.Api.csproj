@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup>
+    <RootNamespace>Kotoba.Api</RootNamespace>
+    <InvariantGlobalization>false</InvariantGlobalization>
+    <UserSecretsId>kotoba-api-dev</UserSecretsId>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Kotoba.Core\Kotoba.Core.csproj" />
+    <ProjectReference Include="..\Kotoba.Data\Kotoba.Data.csproj" />
+    <ProjectReference Include="..\Kotoba.Srs\Kotoba.Srs.csproj" />
+    <ProjectReference Include="..\Kotoba.Text\Kotoba.Text.csproj" />
+    <ProjectReference Include="..\Kotoba.Import\Kotoba.Import.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" />
+    <PackageReference Include="Geralt" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Kotoba.Api.Tests" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Dev-only OCR accuracy gate (G3): renders Japanese test images with Windows fonts and measures
+       CER and latency of the PP-OCRv6 and manga-ocr engines. Windows only (System.Drawing). -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
+    <NoWarn>$(NoWarn);CA1416</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Kotoba.Ocr\Kotoba.Ocr.csproj" />
+    <ProjectReference Include="..\..\src\Kotoba.Manga\Kotoba.Manga.csproj" />
+    <PackageReference Include="System.Drawing.Common" />
+    <PackageReference Include="Sdcb.OpenVINO.runtime.win-x64" />
+    <PackageReference Include="OpenCvSharp4.runtime.win" />
+  </ItemGroup>
+</Project>

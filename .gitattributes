@@ -1,0 +1,6 @@
+# LF everywhere (the images and shell scripts need it; Windows editors handle LF fine)
+* text=auto eol=lf
+*.png binary
+*.jpg binary
+*.onnx binary
+*.dic binary

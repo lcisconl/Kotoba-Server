@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Vendored LibNMeCab 0.10.2 (komutan/NMeCab @ 1a79a4fb), GPL-2.0-or-later OR LGPL-2.1-or-later.
+       Kotoba uses it under the LGPL. Local patches are marked "KOTOBA PATCH" (see README.md). -->
+  <PropertyGroup>
+    <RootNamespace>NMeCab</RootNamespace>
+    <AssemblyName>NMeCab</AssemblyName>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
+    <NoWarn>$(NoWarn);CS1591;CS0618;CS8632;SYSLIB0001</NoWarn>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Remove="LibNMeCab\obj\**;LibNMeCab\bin\**" />
+    <None Remove="LibNMeCab\LibNMeCab.xml" />
+  </ItemGroup>
+</Project>
