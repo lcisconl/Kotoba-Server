@@ -112,34 +112,99 @@ public sealed class PaddleOcrEngine : IOcrEngine, IDisposable
 
     /// <summary>
     /// PaddleOcrAll.Run with vertical columns read as upright strips (UprightStack). Horizontal lines,
-    /// columns without usable ink and all lines of a page that looks sideways are cropped by the
-    /// library and turned by the 180° classifier, as in PaddleOcrAll.
+    /// columns the stack leaves out (no usable ink, ruby, a doubtful pitch) and all lines of a page
+    /// that looks turned are cropped by the library and turned by the 180° classifier, as in
+    /// PaddleOcrAll. When the page has too few 、。 to tell its orientation, the stacked columns are
+    /// also read from library crops and the reading the recogniser is surer of wins: glyphs stacked
+    /// "upright" from a turned page lie on their side and read as low-confidence garbage. A failure
+    /// in the stack falls back to the library for the whole page.
     /// </summary>
     private PaddleOcrResultRegion[] Run(Mat src)
     {
         var rects = _ocr.Detector.Run(src);
         var images = new Mat?[rects.Length];
+        var library = new Mat?[rects.Length];
+        var turned = new UprightStack.Strip?[rects.Length];
         var cells = new IReadOnlyList<UprightStack.Cell>?[rects.Length];
         try
         {
             var columns = Enumerable.Range(0, rects.Length).Where(i => IsVertical(rects[i])).ToArray();
-            var strips = columns.Length > 0 ? UprightStack.Build(src, columns.Select(i => rects[i].Points()).ToList()) : null;
+            UprightStack.Strip?[]? strips = null;
+            var orientation = UprightStack.Orientation.Upright;
+            if (columns.Length > 0)
+            {
+                try { strips = UprightStack.Build(src, columns.Select(i => rects[i].Points()).ToList(), out orientation); }
+                catch (Exception e) when (e is not OutOfMemoryException) { strips = null; }
+            }
             for (var k = 0; strips is not null && k < columns.Length; k++)
-                if (strips[k] is { } s) (images[columns[k]], cells[columns[k]]) = (s.Image, s.Cells);
+                if (strips[k] is { } s) (images[columns[k]], cells[columns[k]], turned[columns[k]]) = (s.Image, s.Cells, s.Alternative);
+            var check = orientation == UprightStack.Orientation.Unsure;
             for (var i = 0; i < rects.Length; i++)
             {
-                if (images[i] is not null) continue;
-                images[i] = PaddleOcrAll.GetRotateCropImage(src, rects[i]);
-                if (_ocr.Enable180Classification) _ocr.Classifier!.Run(images[i]!);
+                if (images[i] is null) images[i] = LibraryCrop(src, rects[i]);
+                else if (check) library[i] = LibraryCrop(src, rects[i]);
             }
-            var results = RecognizeBatched(images!);
+            var stacked = Enumerable.Range(0, rects.Length).Where(i => library[i] is not null).ToArray();
+            var withTurned = Enumerable.Range(0, rects.Length).Where(i => turned[i] is not null).ToArray();
+            var results = RecognizeBatched([.. images!, .. stacked.Select(i => library[i]!), .. withTurned.Select(i => turned[i]!.Image)]);
+            // A column with touching glyphs (a sideways Latin word?) keeps the reading with that run
+            // turned upright when the recogniser is surer of it.
+            for (var k = 0; k < withTurned.Length; k++)
+            {
+                var i = withTurned[k];
+                var alt = results[rects.Length + stacked.Length + k];
+                if (PreferTurned(results[i], alt)) (results[i], cells[i]) = (alt, turned[i]!.Cells);
+            }
+            if (stacked.Length > 0)
+            {
+                var fromLibrary = stacked.Select((i, k) => results[rects.Length + k]).ToArray();
+                if (Confidence(fromLibrary) > Confidence(stacked.Select(i => results[i])))
+                    for (var k = 0; k < stacked.Length; k++) (results[stacked[k]], cells[stacked[k]]) = (fromLibrary[k], null);
+            }
             return rects.Select((r, i) => new PaddleOcrResultRegion(r,
                 cells[i] is { } c ? UprightStack.Fix(results[i].Text, c) : results[i].Text, results[i].Score)).ToArray();
         }
         finally
         {
             foreach (var m in images) m?.Dispose();
+            foreach (var m in library) m?.Dispose();
+            foreach (var t in turned) t?.Image.Dispose();
         }
+    }
+
+    /// <summary>The library's crop of a line: turned horizontal, then by 180° when the classifier says so.</summary>
+    private Mat LibraryCrop(Mat src, RotatedRect rect)
+    {
+        var image = PaddleOcrAll.GetRotateCropImage(src, rect);
+        if (_ocr.Enable180Classification) _ocr.Classifier!.Run(image);
+        return image;
+    }
+
+    /// <summary>
+    /// Whether the column reading with its touching runs turned upright beats the plain one. Glyphs
+    /// the recogniser cannot read are mostly dropped rather than misread, so the plain reading of a
+    /// sideways word can look confident while it lost the word: the turned reading wins when it
+    /// keeps more characters at about the same confidence, or is surer outright.
+    /// </summary>
+    private static bool PreferTurned(PaddleOcrRecognizerResult plain, PaddleOcrRecognizerResult turned)
+    {
+        static int Len(PaddleOcrRecognizerResult r) => r.Text.Count(c => !char.IsWhiteSpace(c));
+        if (Len(turned) == 0) return false;
+        if (Len(plain) == 0) return turned.Score >= 0.8;
+        return turned.Score > plain.Score || (Len(turned) > Len(plain) && turned.Score >= plain.Score - 0.02);
+    }
+
+    /// <summary>Mean recogniser score per character over lines (an empty reading counts as one character of score 0).</summary>
+    private static double Confidence(IEnumerable<PaddleOcrRecognizerResult> lines)
+    {
+        double sum = 0, n = 0;
+        foreach (var r in lines)
+        {
+            var len = Math.Max(1, r.Text.Count(c => !char.IsWhiteSpace(c)));
+            sum += (string.IsNullOrWhiteSpace(r.Text) ? 0 : r.Score) * len;
+            n += len;
+        }
+        return n > 0 ? sum / n : 0;
     }
 
     /// <summary>

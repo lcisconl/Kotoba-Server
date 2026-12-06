@@ -13,10 +13,17 @@ namespace Kotoba.Core;
 /// next column (vertical) / row (horizontal) at a normal line pitch, overlapping along the
 /// reading axis. Within a block, measured in the block's own frame (so slightly rotated photos
 /// work) and in units of its character size, the boundary between two lines is a wrap only when
-/// the first one reaches the block's far edge, is long enough to be wrapped text, and the second
-/// starts at the block's near edge. An indented start, a short previous line, a wider gap than
-/// the block's line pitch, a list marker or a different block all start a new paragraph.
-/// Manga results are one line per text block (bubble) and stay separate.
+/// both are set in the same size, the first one reaches the block's far edge (and another line
+/// nearby confirms where that edge is), is long enough to be wrapped text, and the second starts
+/// at the block's near edge. An indented start, a short previous line, a wider gap than the
+/// block's line pitch, a list marker or a different block all start a new paragraph. Manga
+/// results are one line per text block (bubble) and stay separate.
+/// </para>
+/// <para>
+/// A wrong wrap glues two items into one "sentence" (it reaches the sentence panel, the tokens and
+/// the translation), while a wrong break only splits a paragraph, so weak evidence keeps the break.
+/// Known limits, which still wrap: lists of items of equal width (cut-off headlines ending "…",
+/// table cells) and poems of equal-length lines look exactly like wrapped text.
 /// </para>
 /// </summary>
 public static class OcrText
@@ -46,6 +53,22 @@ public static class OcrText
     private const double MaxSizeRatio = 1.6;
     /// <summary>Lines on either side of a boundary that define the block's local edges (perspective bends them).</summary>
     private const int EdgeWindow = 3;
+    /// <summary>Thicker over thinner line, and longer over shorter character advance, above which two
+    /// lines of a block are not one paragraph: a title and its subtitle, a headline and its smaller
+    /// source line, ruby boxed on its own beside its column.</summary>
+    private const double WrapSizeRatio = 1.2;
+    /// <summary>A line counts as reaching the far edge only when another line nearby ends within this
+    /// of it: otherwise it is merely the longest of a ragged run (one sentence per line, list items,
+    /// a poem), which proves nothing. A full line ending 。 may stop half a cell short of one that
+    /// does not; a full line pushed short by line-breaking rules stops about one cell short (the
+    /// same allowance as <see cref="ShortEm"/>).</summary>
+    private const double ConfirmEm = ShortEm;
+    /// <summary>The same when the line itself ends a sentence: its 。 already stops half a cell short,
+    /// and another full line ends level with it or later, while a line one cell shorter is not full.</summary>
+    private const double ConfirmEmAfterSentence = 0.5;
+    /// <summary>An opening 「『（ inks only the far part of its cell (about 0.35–0.5 em in), so a line
+    /// starting with one has its box start that much after the line's real start.</summary>
+    private const double BracketInkEm = 0.4;
 
     /// <summary>
     /// The text of an OCR result and every non-empty line with its offsets in it (trimmed line
@@ -210,7 +233,12 @@ public static class OcrText
         var u = Frame(block, dir);
         var spans = block.Select(x => Project(x, u)).ToArray();
         var em = CharSize(block);
-        var pitches = Enumerable.Range(1, n - 1).Select(k => spans[k].Cross - spans[k - 1].Cross).OrderBy(x => x).ToList();
+        // Where each line's text starts: the box of a line opening with 「『（ starts inside that cell.
+        var starts = spans.Select((s, k) => s.Start - (OpensWithBracket(block[k].Text) ? BracketInkEm * em : 0)).ToArray();
+        var sameSize = new bool[n];
+        for (var k = 1; k < n; k++) sameSize[k] = SameSize(block, spans, k - 1, k);
+        // The usual pitch between lines of one size (ruby boxed beside its column would halve it).
+        var pitches = Enumerable.Range(1, n - 1).Where(k => sameSize[k]).Select(k => spans[k].Cross - spans[k - 1].Cross).OrderBy(x => x).ToList();
         var usualPitch = pitches.Count >= 2 ? pitches[(pitches.Count - 1) / 2] : double.PositiveInfinity;
 
         var wraps = new bool[n];
@@ -220,13 +248,29 @@ public static class OcrText
             var cur = spans[k];
             int from = Math.Max(0, k - 1 - EdgeWindow), to = Math.Min(n - 1, k + EdgeWindow);
             double near = double.MaxValue, far = double.MinValue;
-            for (var j = from; j <= to; j++) { near = Math.Min(near, spans[j].Start); far = Math.Max(far, spans[j].End); }
+            for (var j = from; j <= to; j++) { near = Math.Min(near, starts[j]); far = Math.Max(far, spans[j].End); }
 
-            var indented = cur.Start - near > IndentEm * em;
-            var endsShort = far - prev.End > (EndsSentence(block[k - 1].Text) ? ShortEmAfterSentence : ShortEm) * em;
+            var sentence = EndsSentence(block[k - 1].Text);
+            var indented = starts[k] - near > IndentEm * em;
+            var endsShort = far - prev.End > (sentence ? ShortEmAfterSentence : ShortEm) * em;
             var tooShort = prev.Length < MinWrapEm * em;
             var gap = cur.Cross - prev.Cross > GapPitch * usualPitch;
-            wraps[k] = !indented && !endsShort && !tooShort && !gap && !TextStartsParagraph(block[k - 1].Text, block[k].Text);
+            // The far edge prev reaches must be confirmed by another line nearby. A line that does not
+            // end a sentence still wraps without that when there is no other line to compare with (a
+            // two-line block: a game text box), or when the next line ends one: the last line of a
+            // paragraph (list items and headlines rarely end in 。, and on a page of short paragraphs
+            // no column may reach the far edge at all).
+            var confirmed = false;
+            var others = 0;
+            for (var j = from; j <= to; j++)
+            {
+                if (j == k - 1) continue;
+                others++;
+                if (spans[j].End >= prev.End - (sentence ? ConfirmEmAfterSentence : ConfirmEm) * em) confirmed = true;
+            }
+            if (!sentence && (others < 2 || EndsSentence(block[k].Text))) confirmed = true;
+            wraps[k] = sameSize[k] && confirmed && !indented && !endsShort && !tooShort && !gap
+                && !TextStartsParagraph(block[k - 1].Text, block[k].Text);
         }
         return wraps;
     }
@@ -244,12 +288,30 @@ public static class OcrText
         for (var i = 0; i < block.Count; i++)
         {
             if (block[i].Dir != Dir.Neutral || block.All(x => x.Dir == Dir.Neutral)) thick.Add(block[i].Thickness);
-            var width = block[i].Text.EnumerateRunes().Sum(r => IsHalfWidth(r) ? 0.5 : 1.0);
+            var width = Width(block[i].Text);
             if (width >= 4 && block[i].Dir != Dir.Neutral) advance.Add(block[i].Length / width);
         }
         var size = Median(thick);
         return advance.Count > 0 ? Math.Min(size, Median(advance)) : size;
     }
+
+    /// <summary>Lines a and b of a block are set in about the same size: the advance per character when
+    /// both hold enough characters to measure it, and the thickness when both are long. The thickness
+    /// of a short box (under four times as long as thick: the last line of a paragraph) tells
+    /// nothing: the detector pads short boxes more, up to 1.3 times the full lines next to them.</summary>
+    private static bool SameSize(List<Item> block, Span[] spans, int a, int b)
+    {
+        static bool Close(double x, double y) => x > 0 && y > 0 && Math.Max(x, y) <= WrapSizeRatio * Math.Min(x, y);
+        static bool Long(Span s) => s.Length >= 4 * s.Thickness;
+        if (Long(spans[a]) && Long(spans[b]) && !Close(spans[a].Thickness, spans[b].Thickness)) return false;
+        double wa = Width(block[a].Text), wb = Width(block[b].Text);
+        return wa < 4 || wb < 4 || block[a].Dir == Dir.Neutral || block[b].Dir == Dir.Neutral
+            || Close(spans[a].Length / wa, spans[b].Length / wb);
+    }
+
+    private static double Width(string text) => text.EnumerateRunes().Sum(r => IsHalfWidth(r) ? 0.5 : 1.0);
+
+    private static bool OpensWithBracket(string text) => text[0] is '「' or '『' or '（' or '(' or '【' or '〈' or '《' or '〔' or '“';
 
     private static double Median(List<double> xs)
     {

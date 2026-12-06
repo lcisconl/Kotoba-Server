@@ -245,6 +245,93 @@ public class OcrTextTests
         Assert.Equal(T(25, 0) + "\n" + T(20, 1), Join(Column(T(25, 0), 0), Row(T(20, 1), 0, left: 100, top: 1500)));
     }
 
+    // ---- adversarial layouts: items that a wrap would glue together ----------------------------
+    // A wrong break costs one paragraph break; a wrong wrap merges two items into one "sentence"
+    // that reaches the sentence panel, the tokens and the translation. Where the evidence is weak
+    // the join keeps the break. Known limits (they still wrap): a list of items of equal width
+    // (cut-off headlines ending "…", table cells), a poem of equal-length lines.
+
+    [Fact]
+    public void Headline_and_its_smaller_source_line_stay_apart()
+    {
+        // A news list: each headline (40 px) reaches the right edge, its source line (30 px, ratio
+        // 1.33: one block by size, but not one paragraph) starts at the left edge below it.
+        OcrResultLine Headline(int i) => Line(T(22, i), Rect(100, 100 + 150 * i, 100 + 22 * 40, 148 + 150 * i));
+        OcrResultLine Source(int i) => Line(T(8, i + 10), Rect(100, 160 + 150 * i, 100 + 8 * 30, 196 + 150 * i));
+        var lines = Enumerable.Range(0, 3).SelectMany(i => new[] { Headline(i), Source(i) }).ToArray();
+        Assert.Equal(string.Join("\n", lines.Select(l => l.Text)), Join(lines));
+    }
+
+    [Fact]
+    public void Ruby_boxed_on_its_own_beside_a_column_is_not_glued_to_the_previous_one()
+    {
+        // とうだい beside the top of column 1 (between columns 0 and 1), in a padded box 0.7 as wide.
+        var ruby = Line("とうだい", Rect(1000 - 1.9 * Em + 2, 100, 1000 - 1.9 * Em + 37, 100 + 2.2 * Em));
+        Assert.Equal(T(24, 0) + "\nとうだい\n" + T(25, 1) + T(5, 2),
+            Join(Column(T(24, 0), 0, indent: 1), ruby, Column(T(25, 1), 1), Column(T(5, 2), 2)));
+    }
+
+    [Fact]
+    public void One_sentence_per_column_stays_one_paragraph_per_column()
+    {
+        // No indent, every column ends in 。: the longest one is not a full column.
+        string[] sentences = [T(19, 0) + "。", T(18, 1) + "。", T(20, 2) + "。", T(17, 3) + "。", T(19, 4) + "。"];
+        Assert.Equal(string.Join("\n", sentences),
+            Join(sentences.Select((t, i) => Column(t, i, cells: t.Length - 0.5)).ToArray()));
+    }
+
+    [Fact]
+    public void Narration_of_one_column_paragraphs_all_indented_stays_apart()
+    {
+        // No column starts at the block's real top edge, so indents cannot tell: the ragged ends do.
+        string[] paras = [T(18, 0) + "。", T(22, 1) + "。", T(15, 2) + "。", T(20, 3) + "。"];
+        Assert.Equal(string.Join("\n", paras),
+            Join(paras.Select((t, i) => Column(t, i, indent: 1, cells: t.Length - 0.5)).ToArray()));
+    }
+
+    [Fact]
+    public void Settings_list_with_one_long_item_stays_one_item_per_row()
+    {
+        // 16 px text in 22 px boxes on 48 px rows (close enough to be one block): the longest item
+        // is the only one reaching its right end, which does not make it a wrapped line.
+        int[] lengths = [13, 15, 9, 12, 10, 11];
+        var rows = lengths.Select((n, i) => Line(T(n, i), Rect(40, 100 + 48 * i, 40 + 16 * n, 122 + 48 * i))).ToArray();
+        Assert.Equal(string.Join("\n", rows.Select(r => r.Text)), Join(rows));
+    }
+
+    [Fact]
+    public void Two_line_text_box_still_wraps()
+    {
+        // A game text box: nothing else on the page to confirm the right edge, and the first line
+        // does not end a sentence, so it is read as wrapped.
+        Assert.Equal(T(20, 0) + T(7, 1) + "。", Join(Row(T(20, 0), 0), Row(T(7, 1) + "。", 1, cells: 7.5)));
+    }
+
+    [Fact]
+    public void Page_of_short_paragraphs_still_wraps_into_a_closing_line()
+    {
+        // Large type, paragraphs of about one column: no column reaches the far edge (the longest
+        // stops a cell early, since 「た。」 may not be split), but its paragraph ends in the next one.
+        var last = T(21, 2);
+        Assert.Equal(T(18, 0) + "。\n" + T(20, 1) + "。\n" + last + "た。",
+            Join(Column(T(18, 0) + "。", 0, indent: 1, cells: 18.5), Column(T(20, 1) + "。", 1, indent: 1, cells: 20.5),
+                Column(last, 2, indent: 1), Column("た。", 3, cells: 1.5)));
+    }
+
+    [Fact]
+    public void Indented_narration_between_dialogue_columns_starts_a_paragraph()
+    {
+        // 「 inks only the lower part of its cell, so a dialogue column's box starts 0.4 em down;
+        // narration indented 1 em then sits only 0.6 em below it. Each column is full.
+        var d1 = "「" + T(22, 0) + "ね」";
+        var n1 = T(23, 1) + "。";
+        var d2 = "「" + T(22, 2) + "よ」";
+        var n2 = T(23, 3) + "。";
+        Assert.Equal(d1 + "\n" + n1 + "\n" + d2 + "\n" + n2, Join(
+            Column(d1, 0, indent: 0.4, cells: 24.6), Column(n1, 1, indent: 1, cells: 23.6),
+            Column(d2, 2, indent: 0.4, cells: 24.6), Column(n2, 3, indent: 1, cells: 23.6)));
+    }
+
     // ---- results and offsets ------------------------------------------------------------------
 
     [Fact]

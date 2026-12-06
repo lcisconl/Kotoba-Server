@@ -7,6 +7,7 @@ using Kotoba.Manga;
 using Kotoba.Ocr;
 
 // usage: ocr-testset <dataRoot> [outDir] [--pages [--holdout] [--verbose] [--medium] [--only=<page>] [--strips] [--sideways]]
+//                   [--dir <folder> [--verbose] [--only=<name>] [--strips] [--lines]]
 //   default: the G3 gate on simple rendered lines (punctuation ignored)
 //   --pages: book-like pages rendered by Edge/Chrome, scored with punctuation (see Pages.cs): the
 //            library's own pipeline (reference) next to vertical columns stacked upright (UprightStack)
@@ -18,18 +19,48 @@ using Kotoba.Ocr;
 //                        <outDir>/strips and prints the recognised text with the cell layout
 //            --sideways  scores the horizontal pages turned 90° both ways instead (a photo without
 //                        orientation; written to <outDir>/sideways): they must be read as rotated lines
-var positional = args.Where(a => !a.StartsWith("--")).ToArray();
+//   --hard:  hard layouts (ruby, 傍点, letter-spacing, 縦中横 + Latin, column-initial 「, a sign, a page
+//            turned 180°, a list turned 90°), flat, curved and photographed (see HardPages.cs), grouped
+//            by layout; takes --verbose, --only and --strips like --pages
+//   --dir <folder>: scores the images of a folder in the format of DirPages (truth .txt beside each
+//            image, optional .json with category), grouped by category, with the same rows as --pages;
+//            --lines prints the recognised lines and their boxes instead (for tuning the paragraph join)
+var dirArg = Array.IndexOf(args, "--dir") is var di and >= 0 && di + 1 < args.Length ? args[di + 1] : null;
+var positional = args.Where((a, i) => !a.StartsWith("--") && (dirArg is null || i != Array.IndexOf(args, "--dir") + 1)).ToArray();
 var dataRoot = positional.ElementAtOrDefault(0) ?? @"G:\Kotoba\data";
 var outDir = positional.ElementAtOrDefault(1) ?? Path.Combine(Path.GetTempPath(), "kotoba-ocr-testset");
 Directory.CreateDirectory(outDir);
 Console.OutputEncoding = System.Text.Encoding.UTF8;
 
-if (args.Contains("--pages"))
+if (dirArg is not null)
+{
+    var pages = DirPages.Load(dirArg);
+    Console.WriteLine($"{pages.Count} images in {dirArg}");
+    var only = args.FirstOrDefault(a => a.StartsWith("--only="))?["--only=".Length..];
+    if (only is not null) pages = pages.Where(p => Path.GetFileNameWithoutExtension(p.Path).StartsWith(only)).ToList();
+    var models = Path.Combine(dataRoot, "models", "ppocr");
+    var upright = new OcrOptions { ModelsDir = models };
+    if (args.Contains("--strips"))
+    {
+        DumpStrips(pages, upright, Path.Combine(outDir, "strips"));
+        return;
+    }
+    if (args.Contains("--lines"))
+    {
+        PrintLines(pages, upright);
+        return;
+    }
+    Compare(pages, upright with { UprightVertical = false }, upright, args.Contains("--verbose"));
+    return;
+}
+
+if (args.Contains("--pages") || args.Contains("--hard"))
 {
     var verbose = args.Contains("--verbose");
     var holdout = args.Contains("--holdout");
-    var pages = Pages.Build(outDir, render: true, holdout);
-    Console.WriteLine($"{pages.Count} pages in {Path.Combine(outDir, holdout ? "holdout" : "pages")}");
+    var hard = args.Contains("--hard");
+    var pages = hard ? HardPages.Build(outDir) : Pages.Build(outDir, render: true, holdout);
+    Console.WriteLine($"{pages.Count} pages in {Path.Combine(outDir, hard ? "hard" : holdout ? "holdout" : "pages")}");
     var only = args.FirstOrDefault(a => a.StartsWith("--only="))?["--only=".Length..];
     if (only is not null) pages = pages.Where(p => p.Name == only || p.Name.StartsWith(only + "-")).ToList();
     var models = Path.Combine(dataRoot, "models", "ppocr");
@@ -38,6 +69,11 @@ if (args.Contains("--pages"))
     if (args.Contains("--strips"))
     {
         DumpStrips(pages, upright, Path.Combine(outDir, "strips"));
+        return;
+    }
+    if (args.Contains("--lines"))
+    {
+        PrintLines(pages, upright);
         return;
     }
     if (args.Contains("--sideways")) pages = Sideways(pages, Path.Combine(outDir, "sideways"));
@@ -66,6 +102,18 @@ static void Compare(List<Pages.Page> pages, OcrOptions reference, OcrOptions upr
     ], verbose);
 }
 
+// The engine's lines in reading order with their boxes (--lines), for tuning the paragraph join.
+static void PrintLines(List<Pages.Page> pages, OcrOptions options)
+{
+    using var engine = new PaddleOcrEngine(options);
+    foreach (var p in pages)
+    {
+        Console.WriteLine(p.Name);
+        foreach (var l in engine.Recognize(p.Path).Lines)
+            Console.WriteLine($"  {(l.Vertical ? 'V' : 'H')} {string.Join(" ", l.Box.Select(q => $"{q[0]:F0},{q[1]:F0}"))}  {l.Text}");
+    }
+}
+
 // The strips the recogniser sees, for tuning UprightStack. Boxes come from the engine's result (its
 // vertical lines), so page-level measurements can differ slightly from the engine's own run when it
 // dropped a box with empty text.
@@ -87,15 +135,30 @@ static void DumpStrips(List<Pages.Page> pages, OcrOptions options, string dir)
         for (var k = 0; k < strips.Length; k++)
         {
             if (strips[k] is not { } s) continue;
-            var name = $"{p.Name}-{k:D2}";
+            var name = $"{Path.GetFileName(p.Name)}-{k:D2}";
             OpenCvSharp.Cv2.ImWrite(Path.Combine(dir, name + ".png"), s.Image);
-            s.Image.Dispose();
+            if (s.Alternative is { } alt)
+            {
+                OpenCvSharp.Cv2.ImWrite(Path.Combine(dir, name + "-turned.png"), alt.Image);
+                Console.WriteLine($"{name}: has runs of touching glyphs, also read turned (see {name}-turned.png)");
+            }
+            s.DisposeImages();
             // Cell length in px + form: R rotated, M moved, s small, _ blank.
             var layout = string.Join(" ", s.Cells.Select(c => $"{c.End - c.Start}" + c.Form switch
             {
                 UprightStack.Form.Rotated => "R", UprightStack.Form.Moved => "M", UprightStack.Form.Small => "s", UprightStack.Form.Blank => "_", _ => "",
             }));
-            Console.WriteLine($"{name} pitch {s.Pitch:F1}: {lines[k].Text}\n    {layout}");
+            var corners = string.Join(" ", lines[k].Box.Select(q => $"{q[0]:F0},{q[1]:F0}"));
+            Console.WriteLine($"{name} pitch {s.Pitch:F1}: {lines[k].Text}\n    box {corners}\n    {layout}");
+            // With --shapes: one line per inked cell (char, form, measured shape), when characters and cells correspond.
+            var inked = s.Cells.Where(c => c.Form != UprightStack.Form.Blank).ToList();
+            var chars = lines[k].Text.Where(ch => !char.IsWhiteSpace(ch)).ToList();
+            if (Environment.GetCommandLineArgs().Contains("--shapes"))
+                for (var i = 0; i < inked.Count; i++)
+                {
+                    var c = inked[i].Shape;
+                    Console.WriteLine($"SHAPE {(chars.Count == inked.Count ? chars[i] : '?')} {inked[i].Form} W {c.W:F2} H {c.H:F2} Ox {c.Ox:F2} Oy {c.Oy:F2} parts {c.Parts} max {c.MaxPart:F2} dens {c.Density:F2} len {(inked[i].End - inked[i].Start) / s.Pitch:F2} pos {i}/{chars.Count}");
+                }
         }
     }
 }

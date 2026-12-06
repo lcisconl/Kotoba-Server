@@ -23,6 +23,13 @@ namespace Kotoba.Ocr;
 /// vertical writing) are set on the baseline. After recognition, <see cref="Fix"/> uses the same
 /// measurements to settle look-alikes the recogniser confuses (ー/一, small/full-size kana).
 /// </para>
+/// <para>
+/// Known limits (tools/ocr-testset --hard): Latin words set sideways in a column (PC, OK, Wi-Fi)
+/// are read as garbage unless their letters touch (<see cref="SidewaysRuns"/>); ruby boxed as its
+/// own column is read as text; a vertical page turned 180° is not read (the library's crop fails
+/// on it too); where ruby spreads its base glyphs apart, a column-initial 「 may be cut with the
+/// next glyph.
+/// </para>
 /// </summary>
 public static class UprightStack
 {
@@ -68,7 +75,16 @@ public static class UprightStack
 
     /// <summary>A column laid out as a horizontal BGR image for the recogniser (owned by the caller),
     /// with the cells it was cut into and the pitch used.</summary>
-    public sealed record Strip(Mat Image, IReadOnlyList<Cell> Cells, double Pitch);
+    /// <param name="Alternative">The same column with its runs of touching glyphs turned upright
+    /// (<see cref="SidewaysRuns"/>), for the caller to read too and keep the more confident reading; null when there are none.</param>
+    public sealed record Strip(Mat Image, IReadOnlyList<Cell> Cells, double Pitch, Strip? Alternative = null)
+    {
+        public void DisposeImages()
+        {
+            Image.Dispose();
+            Alternative?.Image.Dispose();
+        }
+    }
 
     private const double ExtendAcross = 0.35; // crop margin across the column, × box width
     private const double ExtendAlong = 1.2;   // crop margin along the column, × box width (room for cells past the ink)
@@ -83,8 +99,14 @@ public static class UprightStack
     /// sideways (<see cref="Sideways"/>): its tall boxes are horizontal lines and are better read
     /// as rotated lines.
     /// </summary>
-    public static Strip?[]? Build(Mat page, IReadOnlyList<Point2f[]> boxes)
+    public static Strip?[]? Build(Mat page, IReadOnlyList<Point2f[]> boxes) => Build(page, boxes, out _);
+
+    /// <inheritdoc cref="Build(Mat, IReadOnlyList{Point2f[]})"/>
+    /// <param name="orientation">What the page's 、。 say about its orientation (see <see cref="Orient"/>);
+    /// <see cref="Orientation.Unsure"/> asks the caller to check the stacked reading against the library's.</param>
+    public static Strip?[]? Build(Mat page, IReadOnlyList<Point2f[]> boxes, out Orientation orientation)
     {
+        orientation = Orientation.Unsure;
         var columns = new Column?[boxes.Count];
         var strips = new Strip?[boxes.Count];
         try
@@ -99,6 +121,11 @@ public static class UprightStack
                 }
                 var scale = PageScale(boxes);
                 for (var k = 0; k < boxes.Count; k++) columns[k] = Prepare(gray, boxes[k], scale);
+                foreach (var (k, clip) in Splits(boxes, columns, scale))
+                {
+                    columns[k]?.Dispose();
+                    columns[k] = Prepare(gray, boxes[k], scale, clip.Start, clip.End);
+                }
             }
             var pagePitch = PagePitch(columns.OfType<Column>().Select(c => c.Mask).ToList());
             var pitches = new double[boxes.Count];
@@ -107,16 +134,28 @@ public static class UprightStack
             {
                 if (columns[k] is not { } c) continue;
                 pitches[k] = ColumnPitch(c.Mask, pagePitch);
+                if (Doubtful(c.Mask, pitches[k], pagePitch))
+                {
+                    c.Dispose();
+                    columns[k] = null;
+                    continue;
+                }
                 cells[k] = Cut(c.Mask, pitches[k]);
             }
-            if (Sideways(cells.OfType<List<Cell>>().SelectMany(x => x))) return null;
+            orientation = Orient(cells.OfType<List<Cell>>().SelectMany(x => x));
+            if (orientation == Orientation.Turned) return null;
             for (var k = 0; k < boxes.Count; k++)
-                if (columns[k] is { } c) strips[k] = new Strip(Stack(c, cells[k]!, pitches[k]), cells[k]!, pitches[k]);
+            {
+                if (columns[k] is not { } c) continue;
+                strips[k] = new Strip(Stack(c, cells[k]!, pitches[k]), cells[k]!, pitches[k]);
+                if (SidewaysRuns(c.Mask, cells[k]!, pitches[k]) is { } turned)
+                    strips[k] = strips[k]! with { Alternative = new Strip(Stack(c, turned, pitches[k]), turned, pitches[k]) };
+            }
             return strips;
         }
         catch
         {
-            foreach (var s in strips) s?.Image.Dispose();
+            foreach (var s in strips) s?.DisposeImages();
             throw;
         }
         finally
@@ -140,9 +179,101 @@ public static class UprightStack
         return widths.Count == 0 ? 1 : Math.Min(1.0, MaxColumnWidth / Math.Max(1, widths[widths.Count / 2]));
     }
 
+    /// <summary>A detector box as a frame: top-left corner, unit vectors across and along the
+    /// column, width across and length along it (page px).</summary>
+    public readonly record struct Frame(Point2d Tl, Point2d Ex, Point2d Ey, double W, double H)
+    {
+        public double Along(Point2d p) => (p.X - Tl.X) * Ey.X + (p.Y - Tl.Y) * Ey.Y;
+        public double Across(Point2d p) => (p.X - Tl.X) * Ex.X + (p.Y - Tl.Y) * Ex.Y;
+        public Point2d At(double across, double along) => Tl + Ex * across + Ey * along;
+        public Point2d[] Corners => [Tl, At(W, 0), At(W, H), At(0, H)];
+    }
+
+    public static Frame FrameOf(Point2f[] box)
+    {
+        var q = Geometry.OrderClockwise(box);
+        Point2d P(int i) => new(q[i][0], q[i][1]);
+        Point2d tl = P(0), tr = P(1), br = P(2), bl = P(3);
+        return new Frame(tl, Unit((tr - tl) + (br - bl)), Unit((bl - tl) + (br - tr)),
+            (Len(tr - tl) + Len(br - bl)) / 2, (Len(bl - tl) + Len(br - tr)) / 2);
+    }
+
+    /// <summary>
+    /// Where the detector splits a column into two boxes, their regions overlap: each box reaches
+    /// past its last ink and the crop margin adds more, so a flat glyph at the split (つ, 一, ー)
+    /// can sit whole in both and be read twice. Each such pair is cut once, at the gap in the
+    /// earlier box's ink nearest the middle of the overlap (the detector splits at a gap and grows
+    /// both boxes by the same margin). Returns the along-limits (page px from the box's top edge)
+    /// of the boxes that need them.
+    /// </summary>
+    public static Dictionary<int, (double Start, double End)> Splits(IReadOnlyList<Point2f[]> boxes, IReadOnlyList<Column?> columns, double s)
+    {
+        var clips = new Dictionary<int, (double Start, double End)>();
+        var frames = boxes.Select(FrameOf).ToArray();
+        for (var a = 0; a < boxes.Count; a++)
+        {
+            if (columns[a] is not { } col) continue;
+            var fa = frames[a];
+            for (var b = 0; b < boxes.Count; b++)
+            {
+                if (b == a || columns[b] is null) continue;
+                var fb = frames[b];
+                var corners = fb.Corners;
+                double b0 = corners.Min(fa.Along), b1 = corners.Max(fa.Along);
+                // Same column: where b starts, it shares most of the narrower box's width with a (its
+                // start edge only: on a skewed photo a long neighbouring column drifts across a).
+                double c0 = Math.Min(fa.Across(fb.Tl), fa.Across(fb.At(fb.W, 0)));
+                double c1 = Math.Max(fa.Across(fb.Tl), fa.Across(fb.At(fb.W, 0)));
+                if (Math.Min(c1, fa.W) - Math.Max(c0, 0) < 0.5 * Math.Min(fa.W, fb.W)) continue;
+                // b continues a: it starts near a's end (the detector's margins overlap by up to about
+                // a glyph) or after it, close enough for the crops to meet.
+                double lo = b0 - RoiAlong * fb.W, hi = fa.H + RoiAlong * fa.W;
+                if (b0 <= fa.H / 2 || fa.H - b0 > Math.Max(fa.W, fb.W) || b1 <= fa.H || lo >= hi) continue;
+                var my = ExtendAlong * fa.W;
+                var y = InkGap(col.Mask, (int)Math.Floor((my + lo) * s), (int)Math.Ceiling((my + hi) * s), (my + (b0 + fa.H) / 2) * s);
+                var cut = y / s - my;
+                var atB = fb.Along(fa.At(fa.W / 2, cut));
+                (double Start, double End) ca = clips.GetValueOrDefault(a, (double.NegativeInfinity, double.PositiveInfinity));
+                clips[a] = (ca.Start, Math.Min(ca.End, cut));
+                (double Start, double End) cb = clips.GetValueOrDefault(b, (double.NegativeInfinity, double.PositiveInfinity));
+                clips[b] = (Math.Max(cb.Start, atB), cb.End);
+            }
+        }
+        return clips;
+    }
+
+    /// <summary>The row (in [y0, y1]) to cut a column at between two glyphs: the middle of the
+    /// ink-free run of the glyph band nearest <paramref name="mid"/>, or the least-inked row nearest
+    /// it when the band has no gap there.</summary>
+    public static double InkGap(InkMask m, int y0, int y1, double mid)
+    {
+        y0 = Math.Clamp(y0, 0, m.Height - 1);
+        y1 = Math.Clamp(y1, 0, m.Height - 1);
+        mid = Math.Clamp(mid, y0, y1);
+        var rows = RowProfile(m.Ink, m.Width, m.Height, m.BandLeft, m.BandRight);
+        double best = mid, bestDistance = double.PositiveInfinity;
+        for (var y = y0; y <= y1; y++)
+        {
+            if (rows[y] > 0) continue;
+            var end = y;
+            while (end < y1 && rows[end + 1] == 0) end++;
+            var distance = mid < y ? y - mid : mid > end ? mid - end : 0;
+            if (distance < bestDistance) { bestDistance = distance; best = (y + end) / 2.0; }
+            y = end;
+        }
+        if (!double.IsPositiveInfinity(bestDistance)) return best;
+        var least = int.MaxValue;
+        for (var y = y0; y <= y1; y++)
+            if (rows[y] < least || rows[y] == least && Math.Abs(y - mid) < Math.Abs(best - mid)) { least = rows[y]; best = y; }
+        return best;
+    }
+
     /// <summary>Warps the column under a detector box upright (scaled by <paramref name="s"/>) and
-    /// binarises it. Null if it holds no usable ink.</summary>
-    public static Column? Prepare(Mat grayPage, Point2f[] box, double s)
+    /// binarises it. Null if it holds no usable ink. <paramref name="clipStart"/> and
+    /// <paramref name="clipEnd"/> (page px along the box from its top edge) keep ink before / after
+    /// them out (see <see cref="Splits"/>).</summary>
+    public static Column? Prepare(Mat grayPage, Point2f[] box, double s,
+        double clipStart = double.NegativeInfinity, double clipEnd = double.PositiveInfinity)
     {
         var q = Geometry.OrderClockwise(box);
         Point2d P(int i) => new(q[i][0], q[i][1]);
@@ -171,8 +302,8 @@ public static class UprightStack
         // columns must not leak into the strip).
         var x0 = Math.Max(0, (int)Math.Floor((mx - RoiAcross * w) * s));
         var x1 = Math.Min(W, (int)Math.Ceiling((mx + w + RoiAcross * w) * s));
-        var y0 = Math.Max(0, (int)Math.Floor((my - RoiAlong * w) * s));
-        var y1 = Math.Min(H, (int)Math.Ceiling((my + h + RoiAlong * w) * s));
+        var y0 = Math.Max(0, (int)Math.Floor((my + Math.Max(-RoiAlong * w, clipStart)) * s));
+        var y1 = Math.Min(H, (int)Math.Ceiling((my + Math.Min(h + RoiAlong * w, clipEnd)) * s));
         if (x1 - x0 < 4 || y1 - y0 < 4) { gray.Dispose(); return null; }
 
         double threshold;
@@ -195,6 +326,16 @@ public static class UprightStack
             else { bgSum += v; bgCount++; }
         }
         var bg = (byte)(bgCount > 0 ? bgSum / bgCount : 255);
+        if (CenterLine(ink, W, H, new Rect(x0, y0, x1 - x0, y1 - y0), w * s) is { } shift)
+        {
+            // Neighbouring columns outside the region must not be shifted into it.
+            for (var y = 0; y < H; y++)
+            for (var x = 0; x < W; x++)
+                if (y < y0 || y >= y1 || x < x0 || x >= x1) pixels[y * W + x] = bg;
+            ShiftRows(ink, W, H, shift, 0);
+            ShiftRows(pixels, W, H, shift, bg);
+            gray.SetArray(pixels);
+        }
         if (y0 > 0) gray[new Rect(0, 0, W, y0)].SetTo(bg);
         if (y1 < H) gray[new Rect(0, y1, W, H - y1)].SetTo(bg);
         if (x0 > 0) gray[new Rect(0, 0, x0, H)].SetTo(bg);
@@ -203,6 +344,132 @@ public static class UprightStack
         var mask = Analyze(ink, W, H, new Rect(x0, y0, x1 - x0, y1 - y0), w * s);
         if (mask is null) { gray.Dispose(); return null; }
         return new Column(gray, bg, mask);
+    }
+
+    /// <summary>
+    /// The per-row shift (px, to the right) that straightens a column whose glyphs drift across the
+    /// column along its length: a curved page (columns bow toward the gutter) or a column at a slight
+    /// angle to its detector box. Null when the column is straight or too short to tell.
+    /// <para>
+    /// The glyph centre is measured in windows of about one glyph as the median x of their ink (ruby
+    /// beside the glyphs, small kana and punctuation set off-centre are a minority of the ink), and a
+    /// quadratic is fitted to those centres with outliers dropped. Without this, a bow merges ruby or
+    /// emphasis dots into the glyph band (the column then looks like a larger font and is cut at the
+    /// wrong pitch) and makes full-size kana look shifted like small kana.
+    /// </para>
+    /// </summary>
+    /// <param name="boxWidth">The detector box width at this scale (px).</param>
+    public static int[]? CenterLine(byte[] ink, int width, int height, Rect roi, double boxWidth)
+    {
+        var win = Math.Max(6, (int)Math.Round(boxWidth));
+        var ys = new List<double>();
+        var xs = new List<double>();
+        var weights = new List<double>();
+        var hist = new int[width];
+        for (var top = roi.Top; top < roi.Bottom; top += Math.Max(3, win / 2))
+        {
+            var bottom = Math.Min(roi.Bottom, top + win);
+            Array.Clear(hist);
+            var n = 0; double ySum = 0;
+            for (var y = top; y < bottom; y++)
+            for (var x = roi.Left; x < roi.Right; x++)
+                if (ink[y * width + x] != 0) { hist[x]++; n++; ySum += y; }
+            if (n < 0.04 * boxWidth * win) continue; // blank or a lone mark
+            var half = (n + 1) / 2;
+            int acc = 0, median = roi.Left;
+            for (var x = roi.Left; x < roi.Right; x++) { acc += hist[x]; if (acc >= half) { median = x; break; } }
+            ys.Add(ySum / n); xs.Add(median); weights.Add(n);
+        }
+        if (ys.Count < 5) return null;
+        var keep = Enumerable.Repeat(true, ys.Count).ToArray();
+        double[]? coef = null;
+        for (var round = 0; round < 3; round++)
+        {
+            coef = FitQuadratic(ys, xs, weights, keep);
+            if (coef is null) return null;
+            // Windows whose centre is far from the curve (ruby-only rows, a stray mark) are dropped.
+            var changed = false;
+            for (var i = 0; i < ys.Count; i++)
+            {
+                var ok = Math.Abs(xs[i] - Eval(coef, ys[i])) <= 0.12 * boxWidth;
+                if (ok != keep[i]) { keep[i] = ok; changed = true; }
+            }
+            if (!changed) break;
+        }
+        if (coef is null || keep.Count(k => k) < 5) return null;
+        double first = ys.Where((_, i) => keep[i]).Min(), last = ys.Where((_, i) => keep[i]).Max();
+        var mid = Eval(coef, (first + last) / 2);
+        var shift = new int[height];
+        var maxDev = 0.0;
+        for (var y = 0; y < height; y++)
+        {
+            // Beyond the measured rows the curve is held at its end values (no extrapolation).
+            var d = mid - Eval(coef, Math.Clamp(y, first, last));
+            maxDev = Math.Max(maxDev, Math.Abs(d));
+            shift[y] = (int)Math.Round(d);
+        }
+        // A drift of under 2 px (or under 4% of the box) does not move glyphs out of their band.
+        if (maxDev < Math.Max(2, 0.04 * boxWidth)) return null;
+        // A bow larger than the column is no column: leave it to the library crop.
+        if (maxDev > 1.5 * boxWidth) return null;
+        return shift;
+    }
+
+    private static double Eval(double[] c, double y) => c[0] + c[1] * y + c[2] * y * y;
+
+    /// <summary>Weighted least-squares quadratic x(y) over the kept points (y centred for stability), or null if singular.</summary>
+    private static double[]? FitQuadratic(List<double> ys, List<double> xs, List<double> w, bool[] keep)
+    {
+        double y0 = 0, sw = 0;
+        for (var i = 0; i < ys.Count; i++) if (keep[i]) { y0 += w[i] * ys[i]; sw += w[i]; }
+        if (sw <= 0) return null;
+        y0 /= sw;
+        // Normal equations for x = a + b t + c t², t = y - y0.
+        var m = new double[3, 4];
+        for (var i = 0; i < ys.Count; i++)
+        {
+            if (!keep[i]) continue;
+            var t = ys[i] - y0;
+            double[] f = [1, t, t * t];
+            for (var r = 0; r < 3; r++)
+            {
+                for (var c = 0; c < 3; c++) m[r, c] += w[i] * f[r] * f[c];
+                m[r, 3] += w[i] * f[r] * xs[i];
+            }
+        }
+        for (var col = 0; col < 3; col++)
+        {
+            var piv = col;
+            for (var r = col + 1; r < 3; r++) if (Math.Abs(m[r, col]) > Math.Abs(m[piv, col])) piv = r;
+            if (Math.Abs(m[piv, col]) < 1e-9) return null;
+            for (var c = 0; c < 4; c++) (m[col, c], m[piv, c]) = (m[piv, c], m[col, c]);
+            for (var r = 0; r < 3; r++)
+            {
+                if (r == col) continue;
+                var k = m[r, col] / m[col, col];
+                for (var c = col; c < 4; c++) m[r, c] -= k * m[col, c];
+            }
+        }
+        double a = m[0, 3] / m[0, 0], b = m[1, 3] / m[1, 1], cc = m[2, 3] / m[2, 2];
+        // Back from t = y - y0 to y.
+        return [a - b * y0 + cc * y0 * y0, b - 2 * cc * y0, cc];
+    }
+
+    /// <summary>Shifts every row y of a row-major image right by shift[y] pixels, filling with <paramref name="fill"/>.</summary>
+    public static void ShiftRows(byte[] img, int width, int height, int[] shift, byte fill)
+    {
+        var row = new byte[width];
+        for (var y = 0; y < height; y++)
+        {
+            var d = shift[y];
+            if (d == 0) continue;
+            Array.Copy(img, y * width, row, 0, width);
+            for (var x = 0; x < width; x++)
+            {
+                var sx = x - d;
+                img[y * width + x] = sx >= 0 && sx < width ? row[sx] : fill;
+            }
+        }
     }
 
     /// <summary>
@@ -222,7 +489,10 @@ public static class UprightStack
         for (var x = 0; x < width; x++) if (cross[x] > cross[peak]) peak = x;
         if (cross[peak] < 2) return null;
         var thr = Math.Max(1, 0.04 * cross[peak]);
-        var maxGap = Math.Max(2, (int)(0.08 * boxWidth));
+        // A gap inside a glyph (い, 川) can split a short column's band; over a long column the
+        // glyphs fill the band, so any gap there is the edge of the band: ruby beside it, blurred on
+        // a photo or a curved page, may leave a gap of only 2–3 px.
+        var maxGap = roi.Height > 5 * boxWidth ? 1 : Math.Max(2, (int)(0.08 * boxWidth));
         int left = peak, right = peak;
         for (int x = peak - 1, gap = 0; x >= 0; x--)
         {
@@ -254,7 +524,16 @@ public static class UprightStack
     {
         var withRhythm = columns.Where(c => c.Rhythm is not null).ToList();
         if (withRhythm.Count == 0) return double.NaN;
-        var band = withRhythm.Select(c => c.BandWidth).Order().ElementAt(withRhythm.Count / 2);
+        // Typical band, weighted by length: many short ruby lines must not outvote the body text.
+        var byBand = withRhythm.OrderBy(c => c.BandWidth).ToList();
+        var half = byBand.Sum(c => (long)c.InkLength) / 2.0;
+        var band = byBand[^1].BandWidth;
+        long acc = 0;
+        foreach (var c in byBand)
+        {
+            acc += c.InkLength;
+            if (acc >= half) { band = c.BandWidth; break; }
+        }
         var maxLag = withRhythm.Max(c => c.Rhythm!.Length) - 1;
         var sum = new double[maxLag + 1];
         foreach (var c in withRhythm)
@@ -292,6 +571,15 @@ public static class UprightStack
         }
         return PitchPerBand * c.BandWidth;
     }
+
+    /// <summary>
+    /// True for a column the stack should leave to the library crop: much narrower than the page's
+    /// glyphs (ruby read as its own line, a line of tiny notes) or cut at a pitch far below the
+    /// page's. Such columns are cut at a pitch of a few pixels and come back as Latin garbage, while
+    /// the library reads them mostly as kana.
+    /// </summary>
+    public static bool Doubtful(InkMask c, double pitch, double pagePitch) =>
+        !double.IsNaN(pagePitch) && (c.BandWidth < 0.6 * pagePitch || pitch < 0.6 * pagePitch);
 
     // Cost terms of the cutting program, per cell.
     private const double SizeStiffness = 0.08; // relative length deviation that costs 0.5 (full and half cells)
@@ -383,8 +671,10 @@ public static class UprightStack
         if (IsBar(s)) return Form.Rotated;
         // … ‥ (︙): only dots, stacked along the column.
         if (s.Parts is >= 2 and <= 6 && s.MaxPart <= 0.22 && s.W <= 0.25 && s.H >= 0.3 && Math.Abs(s.Ox) <= 0.15) return Form.Rotated;
-        // 「」『』（）: wide flat thin strokes in one half of a full cell (or filling a half cell).
-        var flat = s.W >= 0.5 && s.H <= 0.45 && s.W >= 1.6 * s.H && s.Density <= 0.5;
+        // 「」『』（）: wide flat thin strokes in one half of a full cell (or filling a half cell). On a
+        // small or blurred page the strokes are thick next to the glyph, so a very flat bracket may fill
+        // more of its box (up to 0.62 measured); a solid bar (一, 0.8 and up) still does not pass.
+        var flat = s.W >= 0.5 && s.H <= 0.45 && s.W >= 1.6 * s.H && s.Density <= (s.H <= 0.4 ? 0.68 : 0.5);
         if (flat && (Math.Abs(s.Oy) >= 0.17 || length <= 0.7) && Math.Abs(s.Ox) <= 0.2) return Form.Rotated;
         // 、。: tiny marks in the top-right corner of their cell.
         if (s.Size <= 0.42 && s.Ox >= 0.12 && s.Oy <= -0.08) return Form.Moved;
@@ -406,27 +696,58 @@ public static class UprightStack
     /// Fixes the recognised text of a stacked column where a cell's measured form decides between
     /// look-alikes the recogniser confuses at its 48 px input height:
     /// a rotated vertical bar is the long-vowel mark ー (not 一, -, ｜); an upright horizontal bar is
-    /// the kanji 一; a kana measured small (<see cref="Form.Small"/>: smaller than full size and
-    /// shifted right, as vertical typesetting places small kana) is the small kana. Only common small
-    /// kana are restored: ぁぃぅぇぉゎ and ヵヶ are rare, so a mis-measured full-size glyph would cost
-    /// more than it saves. Applied only when the text has exactly one character per inked cell, so
-    /// characters and cells correspond.
+    /// the kanji 一; a kana that is clearly small (<see cref="ClearlySmall"/>) is the small kana. Only
+    /// common small kana are restored: ぁぃぅぇぉゎ and ヵヶ are rare, so a mis-measured full-size glyph
+    /// would cost more than it saves. Applied only when the text has exactly one character per inked
+    /// cell, so characters and cells correspond.
+    /// <para>
+    /// A wrong small kana changes the word (ひとつ → ひとっ), and the recogniser already reads most small
+    /// kana right from the strip (they are set on the baseline there), so this only overrides it on
+    /// strong evidence: missing a small kana is better than inventing one.
+    /// </para>
     /// </summary>
     public static string Fix(string text, IReadOnlyList<Cell> cells)
     {
         var inked = cells.Where(c => c.Form != Form.Blank).ToList();
         if (text.Count(ch => !char.IsWhiteSpace(ch)) != inked.Count) return text;
         var chars = text.ToCharArray();
+        var full = inked.Where(c => c.Form == Form.Upright).ToList();
+        var typical = full.Count >= 3 ? full.Select(c => c.Shape.Size).Order().ElementAt(full.Count / 2) : double.NaN;
         for (int i = 0, k = 0; i < chars.Length; i++)
         {
             if (char.IsWhiteSpace(chars[i])) continue;
+            var index = k;
             var cell = inked[k++];
             var small = FullKana.IndexOf(chars[i]);
             if (cell.Form == Form.Rotated && IsBar(cell.Shape) && cell.Shape.H <= 0.92 && "一-－―—‐_｜|丨lI1".Contains(chars[i])) chars[i] = 'ー';
             else if (cell.Form == Form.Upright && IsHorizontalBar(cell.Shape) && chars[i] == 'ー') chars[i] = '一';
-            else if (cell.Form == Form.Small && small >= 0) chars[i] = SmallKana[small];
+            else if (cell.Form == Form.Small && small >= 0 && ClearlySmall(inked, index, typical)) chars[i] = SmallKana[small];
         }
         return new string(chars);
+    }
+
+    /// <summary>
+    /// Cell <paramref name="k"/> is clearly a small kana: at most 0.8 of the column's typical full-size
+    /// glyph (so letter-spacing, which lowers sizes in pitch units, does not matter) and at least
+    /// 0.06 pitch right of the centre of its full-size neighbours (so a curved or slanted column,
+    /// whose glyph centres drift, does not matter). On the test pages full-size つ sat at most 0.01
+    /// right of centre and small っ 0.02–0.12, sizes 0.63–0.89 and 0.50–0.73.
+    /// </summary>
+    public static bool ClearlySmall(IReadOnlyList<Cell> cells, int k, double typical)
+    {
+        if (double.IsNaN(typical) || typical <= 0) return false;
+        var s = cells[k].Shape;
+        if (s.Size > 0.8 * typical) return false;
+        var near = new List<double>();
+        for (var d = 1; d <= 4; d++)
+        {
+            if (k - d >= 0 && cells[k - d].Form == Form.Upright) near.Add(cells[k - d].Shape.Ox);
+            if (k + d < cells.Count && cells[k + d].Form == Form.Upright) near.Add(cells[k + d].Shape.Ox);
+        }
+        if (near.Count < 2) return false;
+        near.Sort();
+        var center = near.Count % 2 == 1 ? near[near.Count / 2] : (near[near.Count / 2 - 1] + near[near.Count / 2]) / 2;
+        return s.Ox - center >= 0.06;
     }
 
     /// <summary>
@@ -436,7 +757,14 @@ public static class UprightStack
     /// bottom-right (counter-clockwise) corner. Stacking such glyphs "upright" would leave them
     /// sideways, while the library's rotated crop reads those lines correctly.
     /// </summary>
-    public static bool Sideways(IEnumerable<Cell> cells)
+    public static bool Sideways(IEnumerable<Cell> cells) => Orient(cells) == Orientation.Turned;
+
+    /// <summary>Upright: vertical writing (、。 in the top-right of their cells). Turned: horizontal text
+    /// turned 90° or a page turned 180° (marks elsewhere). Unsure: too few marks to tell.</summary>
+    public enum Orientation { Upright, Turned, Unsure }
+
+    /// <summary>The page orientation the tiny off-centre marks (、。) vote for; see <see cref="Sideways"/>.</summary>
+    public static Orientation Orient(IEnumerable<Cell> cells)
     {
         int topRight = 0, elsewhere = 0;
         foreach (var c in cells)
@@ -447,7 +775,8 @@ public static class UprightStack
             if (s.Ox > 0.05 && s.Oy < -0.05) topRight++;
             else elsewhere++;
         }
-        return elsewhere >= 2 && elsewhere > topRight;
+        if (elsewhere >= 2 && elsewhere > topRight) return Orientation.Turned;
+        return topRight >= 3 && 3 * elsewhere <= topRight ? Orientation.Upright : Orientation.Unsure;
     }
 
     /// <summary>Measures the ink of rows [y0, y1) of the column, relative to the cell centre, in pitch units.</summary>
@@ -625,6 +954,43 @@ public static class UprightStack
         }
         foreach (var (i, value) in moved) t[i] = value;
         tile.SetArray(t);
+    }
+
+    /// <summary>
+    /// The cells with every run of touching glyphs turned 90° CCW (<see cref="Form.Rotated"/>), or null
+    /// when the column has none. Vertical writing sets Latin words (USB, Wi-Fi, OK) sideways, turned
+    /// 90° clockwise, with letters packed closer than the pitch; cut into upright cells they read as
+    /// garbage. CJK glyphs keep a gap between cells (on the test pages a glyph never filled 98% of
+    /// its cell), so cells whose ink meets across their shared edge are probably such a run. Turning
+    /// each cell of a run CCW lays the run out upright, in order, whatever the cut positions inside it.
+    /// It is only a candidate: tight or blurred CJK can touch too, so the caller keeps whichever
+    /// reading the recogniser is surer of.
+    /// </summary>
+    public static List<Cell>? SidewaysRuns(InkMask c, IReadOnlyList<Cell> cells, double pitch)
+    {
+        var rows = RowProfile(c.Ink, c.Width, c.Height, c.BandLeft, c.BandRight);
+        int Ink(int y) => y >= 0 && y < c.Height ? rows[y] : 0;
+        var maxGap = Math.Max(1, (int)Math.Round(0.04 * pitch));
+        // touching[k]: the ink of cells k-1 and k meets (or nearly) at their shared edge.
+        var touching = new bool[cells.Count];
+        for (var k = 1; k < cells.Count; k++)
+        {
+            if (cells[k - 1].Form == Form.Blank || cells[k].Form == Form.Blank) continue;
+            var y = cells[k].Start;
+            int up = 0, down = 0;
+            while (up <= maxGap && Ink(y - 1 - up) == 0) up++;
+            while (down <= maxGap && Ink(y + down) == 0) down++;
+            touching[k] = up + down <= maxGap;
+        }
+        if (!touching.Any(t => t)) return null;
+        var turned = cells.ToList();
+        for (var k = 1; k < cells.Count; k++)
+        {
+            if (!touching[k]) continue;
+            turned[k - 1] = turned[k - 1] with { Form = Form.Rotated };
+            turned[k] = turned[k] with { Form = Form.Rotated };
+        }
+        return turned;
     }
 
     private static int[] RowProfile(byte[] ink, int w, int h, int x0, int x1)

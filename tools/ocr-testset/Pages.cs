@@ -13,7 +13,8 @@ using OpenCvSharp;
 /// </summary>
 public static class Pages
 {
-    public sealed record Page(string Name, string Path, IReadOnlyList<string> Paragraphs, bool Vertical, bool Photo);
+    /// <param name="Group">Row the page is scored under; default "vertical" / "horizontal" (+ " photo").</param>
+    public sealed record Page(string Name, string Path, IReadOnlyList<string> Paragraphs, bool Vertical, bool Photo, string? Group = null);
 
     /// <summary>Original sentences covering small kana, 「ー」, 。、「」『』！？…（）, ヴ.</summary>
     public static readonly string[] Corpus =
@@ -115,7 +116,7 @@ public static class Pages
     }
 
     /// <summary>A phone-photo version: perspective + rotation, uneven light, blur, noise, JPEG 70.</summary>
-    private static Page Photo(Page p, int seed)
+    internal static Page Photo(Page p, int seed)
     {
         var jpg = Path.ChangeExtension(p.Path, null) + "-photo.jpg";
         if (!File.Exists(jpg) && File.Exists(p.Path))
@@ -158,7 +159,7 @@ public static class Pages
         return p with { Name = p.Name + "-photo", Path = jpg, Photo = true };
     }
 
-    private static string? FindBrowser()
+    internal static string? FindBrowser()
     {
         string?[] candidates =
         [
@@ -170,7 +171,7 @@ public static class Pages
         return candidates.FirstOrDefault(c => c is not null && File.Exists(c));
     }
 
-    private static void Render(string browser, string html, string png, int w, int h, string dir)
+    internal static void Render(string browser, string html, string png, int w, int h, string dir)
     {
         var psi = new ProcessStartInfo(browser) { UseShellExecute = false, CreateNoWindow = true };
         foreach (var a in new[]
@@ -191,6 +192,8 @@ public static class Pages
     // ---- scoring ------------------------------------------------------------------------------
 
     private const string SmallKana = "ぁぃぅぇぉっゃゅょゎァィゥェォッャュョヮヵヶ";
+    private const string FullKana = "あいうえおつやゆよわアイウエオツヤユヨワカケ";
+    private const string SmallOfFull = "ぁぃぅぇぉっゃゅょゎァィゥェォッャュョヮヵヶ";
     private const string Punct = "。、「」『』!?().・";
 
     /// <summary>NFKC (vertical presentation forms → normal forms, 「…」 → "..."), whitespace removed.</summary>
@@ -200,18 +203,19 @@ public static class Pages
 
     public sealed class Score
     {
-        public int Errors, Chars, BreakErrors, Pages;
+        public int Errors, Chars, BreakErrors, ExtraBreaks, MissingBreaks, Invented, Pages;
         public long Ms;
         public readonly Dictionary<string, (int Hit, int Total)> Cats = new() { ["small kana"] = (0, 0), ["ー"] = (0, 0), ["punct"] = (0, 0) };
         public void Add(Score o)
         {
             Errors += o.Errors; Chars += o.Chars; BreakErrors += o.BreakErrors; Pages += o.Pages; Ms += o.Ms;
+            ExtraBreaks += o.ExtraBreaks; MissingBreaks += o.MissingBreaks; Invented += o.Invented;
             foreach (var (k, v) in o.Cats) Cats[k] = (Cats[k].Hit + v.Hit, Cats[k].Total + v.Total);
         }
         public override string ToString() =>
             $"CER {100.0 * Errors / Math.Max(1, Chars):F1}% ({Errors}/{Chars}) | " +
             string.Join(" | ", Cats.Select(c => $"{c.Key} {c.Value.Hit}/{c.Value.Total}")) +
-            $" | line-break errors {BreakErrors} | {Ms / Math.Max(1, Pages)} ms/page";
+            $" | invented small kana {Invented} | line-break errors {BreakErrors} (newlines +{ExtraBreaks}/-{MissingBreaks}) | {Ms / Math.Max(1, Pages)} ms/page";
     }
 
     /// <summary>Scores the reader's text of one recognised page; details go to <paramref name="log"/> (verbose) when it has errors.</summary>
@@ -220,8 +224,12 @@ public static class Pages
         var want = Norm(string.Concat(page.Paragraphs));
         var got = Norm(gotText);
         var s = new Score { Pages = 1, Ms = ms, Chars = want.Length };
-        var (dist, matched) = Align(want, got);
+        var (dist, pairs) = AlignPairs(want, got);
+        var matched = pairs.Select((j, i) => j >= 0 && want[i] == got[j]).ToArray();
         s.Errors = dist;
+        // A full-size kana read as its small form changes the word (つ → っ): counted on its own.
+        for (var i = 0; i < want.Length; i++)
+            if (pairs[i] >= 0 && FullKana.IndexOf(want[i]) is var f and >= 0 && got[pairs[i]] == SmallOfFull[f]) s.Invented++;
         for (var i = 0; i < want.Length; i++)
         {
             var cat = want[i] == 'ー' ? "ー" : SmallKana.Contains(want[i]) ? "small kana" : Punct.Contains(want[i]) || want[i] == '.' ? "punct" : null;
@@ -231,9 +239,18 @@ public static class Pages
         }
         var wantB = NormKeepBreaks(string.Join("\n", page.Paragraphs));
         var gotB = NormKeepBreaks(gotText);
-        s.BreakErrors = Math.Max(0, Align(wantB, gotB).Dist - dist);
-        if (log is not null && (dist > 0 || s.BreakErrors > 0))
-            log.WriteLine($"  {page.Name}: {dist} errors, {s.BreakErrors} break errors\n    got:  {gotB.Replace("\n", "⏎")}\n    want: {wantB.Replace("\n", "⏎")}");
+        var (distB, pairsB) = AlignPairs(wantB, gotB);
+        s.BreakErrors = Math.Max(0, distB - dist);
+        var kept = 0;
+        for (var i = 0; i < wantB.Length; i++)
+        {
+            if (wantB[i] != '\n') continue;
+            if (pairsB[i] >= 0 && gotB[pairsB[i]] == '\n') kept++;
+            else s.MissingBreaks++;
+        }
+        s.ExtraBreaks = gotB.Count(c => c == '\n') - kept;
+        if (log is not null && (dist > 0 || s.BreakErrors > 0 || s.Invented > 0))
+            log.WriteLine($"  {page.Name}: {dist} errors, {s.BreakErrors} break errors{(s.Invented > 0 ? $", {s.Invented} invented small kana" : "")}\n    got:  {gotB.Replace("\n", "⏎")}\n    want: {wantB.Replace("\n", "⏎")}");
         return s;
     }
 
@@ -287,7 +304,7 @@ public static class Pages
             var sw = Stopwatch.StartNew();
             var r = recognize(p.Path);
             var recognitionMs = sw.Elapsed.TotalMilliseconds;
-            var key = (p.Vertical ? "vertical" : "horizontal") + (p.Photo ? " photo" : "");
+            var key = p.Group ?? (p.Vertical ? "vertical" : "horizontal") + (p.Photo ? " photo" : "");
             for (var k = 0; k < joins.Count; k++)
             {
                 sw.Restart();
@@ -302,8 +319,9 @@ public static class Pages
         {
             Console.Write(logs[k]?.ToString());
             Console.WriteLine($"== {joins[k].Name}");
-            foreach (var (name, g) in groups[k].OrderBy(x => x.Key)) Console.WriteLine($"   {name,-17} {g}");
-            Console.WriteLine($"   {"all",-17} {totals[k]}");
+            var width = Math.Max(17, groups[k].Keys.Select(x => x.Length).DefaultIfEmpty(0).Max());
+            foreach (var (name, g) in groups[k].OrderBy(x => x.Key, StringComparer.Ordinal)) Console.WriteLine($"   {name.PadRight(width)} {g}");
+            Console.WriteLine($"   {"all".PadRight(width)} {totals[k]}");
         }
         return [.. totals];
     }
