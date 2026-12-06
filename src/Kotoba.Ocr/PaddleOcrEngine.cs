@@ -30,8 +30,8 @@ public sealed record OcrOptions
 /// IOcrEngine over Sdcb.OpenVINO.PaddleOCR with the PP-OCRv6 ONNX models (docs/backend-stack.md §2.2).
 /// Runs on CPU by default; GPU is explicit (never AUTO) with static shapes, falling back to CPU.
 /// Vertical columns are recognised as strips of upright characters (UprightStack); line boxes stay
-/// the detector's boxes. Results are put in reading order: vertical pages → columns right-to-left,
-/// top-to-bottom.
+/// the detector's boxes. Results are put in reading order: vertical pages → tier by tier from the
+/// top (段組), in each tier columns right-to-left, top-to-bottom; horizontal pages → rows.
 /// </summary>
 public sealed class PaddleOcrEngine : IOcrEngine, IDisposable
 {
@@ -257,12 +257,23 @@ public static class Geometry
 
     /// <summary>
     /// Horizontal pages: rows top-to-bottom (lines whose vertical extents overlap form a row), each
-    /// row left-to-right. Vertical pages: columns right-to-left, each column top-to-bottom.
+    /// row left-to-right. Vertical pages: tier by tier from the top (see <see cref="Tiers"/>), in
+    /// each tier columns right-to-left, each column top-to-bottom.
     /// </summary>
     public static List<OcrResultLine> ReadingOrder(IReadOnlyList<OcrResultLine> lines)
     {
         if (lines.Count < 2) return [.. lines];
         var vertical = lines.Count(l => l.Vertical) * 2 >= lines.Count;
+        if (!vertical) return InLines([.. lines], vertical: false);
+        var em = ColumnWidth(lines);
+        return Tiers([.. lines], em, depth: 0).SelectMany(t => InLines(t, vertical: true)).ToList();
+    }
+
+    /// <summary>Columns right-to-left (vertical) or rows top-to-bottom: lines whose extents across
+    /// the reading direction overlap by more than half form one column / row.</summary>
+    private static List<OcrResultLine> InLines(List<OcrResultLine> lines, bool vertical)
+    {
+        if (lines.Count < 2) return lines;
         var items = lines.Select(l => (Line: l, B: Bounds(l.Box))).ToList();
         var groups = new List<List<(OcrResultLine Line, (double MinX, double MinY, double MaxX, double MaxY) B)>>();
         foreach (var it in vertical ? items.OrderByDescending(x => x.B.MaxX) : items.OrderBy(x => x.B.MinY))
@@ -283,4 +294,133 @@ public static class Geometry
     }
 
     private static double Overlap(double a0, double a1, double b0, double b1) => Math.Max(0, Math.Min(a1, b1) - Math.Max(a0, b0));
+
+    // ---- tiers (段組) --------------------------------------------------------------------------
+
+    /// <summary>Tilts (degrees, both ways) tried for a gutter: photos turn the page and perspective
+    /// tilts the gutter against the columns.</summary>
+    private const double MaxTiltDeg = 6, TiltStepDeg = 0.5;
+    /// <summary>A gutter between tiers is at least this many column widths (the detector's boxes are
+    /// padded, so the gap between boxes is narrower than the white space).</summary>
+    private const double MinGutter = 0.75;
+    /// <summary>A gap beside a block that spans the tiers (a headline column) is at least this many
+    /// times the usual gap between columns, and half a column width.</summary>
+    private const double SideGapRatio = 1.8, MinSideGap = 0.5;
+
+    /// <summary>
+    /// The blocks of a vertical page in reading order, by recursive cuts (an XY cut). A gutter that no
+    /// line crosses splits the lines into tiers read top to bottom: 段組 as in magazines, and a running
+    /// head or page number apart from the text. Where a block spans the tiers on one side (a headline
+    /// column), the lines are first cut beside it, at a gap wider than the usual gap between columns,
+    /// when one side is in tiers and the other is not. Lines without such gutters are one block, so a
+    /// page of one tier keeps the plain order: columns right to left.
+    /// </summary>
+    private static List<List<OcrResultLine>> Tiers(List<OcrResultLine> lines, double em, int depth)
+    {
+        if (lines.Count < 2 || depth > 12) return [lines];
+        if (Gutter(lines, em) is { } tiers) return [.. Tiers(tiers.Before, em, depth + 1), .. Tiers(tiers.After, em, depth + 1)];
+        if (SideCut(lines, em) is { } side) return [.. Tiers(side.Before, em, depth + 1), .. Tiers(side.After, em, depth + 1)];
+        return [lines];
+    }
+
+    /// <summary>The widest band across all the lines that no line crosses (tilted by up to
+    /// <see cref="MaxTiltDeg"/>), if at least <see cref="MinGutter"/> column widths: the lines above
+    /// it and the lines below.</summary>
+    private static (List<OcrResultLine> Before, List<OcrResultLine> After)? Gutter(List<OcrResultLine> lines, double em)
+    {
+        var best = MinGutter * em;
+        (double At, (double X, double Y) Axis)? cut = null;
+        for (var deg = -MaxTiltDeg; deg <= MaxTiltDeg + 1e-9; deg += TiltStepDeg)
+        {
+            var a = deg * Math.PI / 180;
+            var down = (X: -Math.Sin(a), Y: Math.Cos(a));
+            if (WidestGap(lines, down) is { } g && g.Width > best) { best = g.Width; cut = (g.At, down); }
+        }
+        if (cut is not { } c) return null;
+        var before = lines.Where(l => Extent(l.Box, c.Axis).Max < c.At).ToList();
+        var after = lines.Where(l => Extent(l.Box, c.Axis).Max >= c.At).ToList();
+        return (before, after);
+    }
+
+    /// <summary>The widest gap between the lines' extents along <paramref name="axis"/> and its middle.</summary>
+    private static (double Width, double At)? WidestGap(List<OcrResultLine> lines, (double X, double Y) axis)
+    {
+        var spans = lines.Select(l => Extent(l.Box, axis)).OrderBy(s => s.Min).ToList();
+        var end = spans[0].Max;
+        (double Width, double At)? best = null;
+        for (var i = 1; i < spans.Count; i++)
+        {
+            var gap = spans[i].Min - end;
+            if (gap > 0 && (best is null || gap > best.Value.Width)) best = (gap, end + gap / 2);
+            end = Math.Max(end, spans[i].Max);
+        }
+        return best;
+    }
+
+    /// <summary>A cut between columns, from the right, at a gap wider than the usual one, where the
+    /// lines on one side have a gutter between tiers and the lines on the other side do not.</summary>
+    private static (List<OcrResultLine> Before, List<OcrResultLine> After)? SideCut(List<OcrResultLine> lines, double em)
+    {
+        var right = AcrossColumns(lines);
+        var spans = lines.Select(l => (Line: l, S: Extent(l.Box, right))).OrderByDescending(x => x.S.Max).ToList();
+        var gaps = new List<(double Width, int First)>();
+        var edge = spans[0].S.Min;
+        for (var i = 1; i < spans.Count; i++)
+        {
+            var gap = edge - spans[i].S.Max;
+            if (gap > 0) gaps.Add((gap, i));
+            edge = Math.Min(edge, spans[i].S.Min);
+        }
+        var widths = gaps.Select(g => g.Width).Order().ToList();
+        var usual = widths.Count >= 3 ? widths[widths.Count / 2] : 0;
+        foreach (var (width, first) in gaps)
+        {
+            if (width < SideGapRatio * usual || width < MinSideGap * em) continue;
+            var before = spans.Take(first).Select(x => x.Line).ToList();
+            var after = spans.Skip(first).Select(x => x.Line).ToList();
+            if ((Gutter(before, em) is null) != (Gutter(after, em) is null)) return (before, after);
+        }
+        return null;
+    }
+
+    /// <summary>The unit vector across the columns, pointing right: the columns' median tilt.</summary>
+    private static (double X, double Y) AcrossColumns(List<OcrResultLine> lines)
+    {
+        var tilts = new List<double>();
+        foreach (var l in lines.Where(l => l.Vertical && l.Box.Length == 4))
+        {
+            var q = l.Box;
+            double vx = (q[3][0] - q[0][0] + q[2][0] - q[1][0]) / 2, vy = (q[3][1] - q[0][1] + q[2][1] - q[1][1]) / 2;
+            if (vy > 0) tilts.Add(Math.Atan2(-vx, vy));
+        }
+        if (tilts.Count == 0) return (1, 0);
+        tilts.Sort();
+        var a = tilts[tilts.Count / 2];
+        return (Math.Cos(a), Math.Sin(a));
+    }
+
+    /// <summary>The median width of the vertical lines (a column's thickness), else of all lines.</summary>
+    private static double ColumnWidth(IReadOnlyList<OcrResultLine> lines)
+    {
+        static double Thickness(OcrResultLine l)
+        {
+            var b = Bounds(l.Box);
+            return Math.Min(b.MaxX - b.MinX, b.MaxY - b.MinY);
+        }
+        var widths = lines.Where(l => l.Vertical).Select(Thickness).Order().ToList();
+        if (widths.Count == 0) widths = lines.Select(Thickness).Order().ToList();
+        return Math.Max(1, widths[widths.Count / 2]);
+    }
+
+    private static (double Min, double Max) Extent(double[][] box, (double X, double Y) axis)
+    {
+        double min = double.MaxValue, max = double.MinValue;
+        foreach (var p in box)
+        {
+            var s = p[0] * axis.X + p[1] * axis.Y;
+            min = Math.Min(min, s);
+            max = Math.Max(max, s);
+        }
+        return (min, max);
+    }
 }

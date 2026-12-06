@@ -15,13 +15,16 @@ using OpenCvSharp;
 /// <item>sign: two short columns of large text</item>
 /// <item>r180: a vertical page turned upside down</item>
 /// <item>list: a horizontal list without punctuation turned 90° both ways (read as rotated lines)</item>
+/// <item>tiers2, tiers3: a vertical page set in two / three tiers (段組, as in magazines); paragraphs
+/// run on from the last column of a tier to the first column of the next</item>
+/// <item>tiers-head: a headline column spanning the page on the right, the article in two tiers</item>
 /// </list>
 /// Results are grouped by layout.
 /// </summary>
 public static class HardPages
 {
     private sealed record Layout(string Name, (string Html, string Text)[] Paragraphs, string Font, int Size,
-        double LineHeight, int W, int H, string Css = "", bool Vertical = true);
+        double LineHeight, int W, int H, string Css = "", bool Vertical = true, string BoxCss = "", string? Head = null);
 
     // Markup: [base|ruby] for ruby, {text} for 傍点, <n> for 縦中横.
     private static readonly Layout[] Layouts =
@@ -61,6 +64,24 @@ public static class HardPages
             "Meiryo", 50, 1.9, 1080, 1440),
         new("list", P("本日のおすすめ", "焼き魚定食", "季節の野菜カレー", "白身魚のフライ", "抹茶プリン"),
             "Yu Gothic", 56, 1.7, 1080, 900, "text-indent:0;", Vertical: false),
+        new("tiers2", P(
+            "駅の裏手にある古い商店街は、最近になって少しずつ人通りが戻ってきた。空き店舗だった場所に、若い人たちが小さな店を開き始めたからだ。",
+            "角のパン屋では、朝七時になると焼きたてのパンが並ぶ。店主によると、一番人気は地元の牛乳を使った食パンで、昼前には売り切れてしまうことも多いという。",
+            "その向かいには、古本と雑貨を扱う店ができた。棚には絵本や料理の本が並び、奥の小さな机では、近所の子どもたちが宿題をしていることもある。",
+            "「にぎやかだったころの商店街を、もう一度見てみたいんです」と、店を営む女性は笑った。"),
+            "Yu Mincho", 34, 1.8, 1080, 1440, BoxCss: "column-count:2;column-gap:2.5em;"),
+        new("tiers3", P(
+            "山あいの小さな村では、毎年秋になると、収穫を祝う祭りが開かれる。",
+            "祭りの前の晩、村の人たちは集会所に集まり、提灯の準備をする。子どもたちは、自分の名前を書いた紙を提灯に貼るのを楽しみにしている。",
+            "当日の朝は、太鼓の音で一日が始まる。神社までの坂道には屋台が並び、焼きとうもろこしや甘酒のにおいが漂ってくる。",
+            "夕方になると、提灯に一斉に明かりがともされる。山のふもとから見上げると、まるで光の川が流れているように見えるそうだ。",
+            "祭りが終わると、村には本格的な冬が近づいてくる。"),
+            "Noto Serif JP", 28, 1.75, 1080, 1440, BoxCss: "column-count:3;column-gap:2.2em;"),
+        new("tiers-head", P(
+            "海の見える丘の上に、新しい図書館が完成した。大きな窓からは港を行き来する船が見え、天気のいい日には遠くの島まで見渡せる。",
+            "館内には約五万冊の本があり、そのうち一万冊は子ども向けの本だという。二階には、波の音を聞きながら本を読める静かな部屋も用意された。",
+            "開館の日には、朝から多くの人が訪れた。「毎週ここに来るのが楽しみになりそうです」と、近くに住む男性は話していた。"),
+            "Yu Gothic", 32, 1.8, 1080, 1440, Head: "海辺の町に新しい図書館"),
     ];
 
     public static List<Pages.Page> Build(string outDir)
@@ -150,6 +171,8 @@ public static class HardPages
         var html = Path.Combine(dir, l.Name + ".html");
         var png = Path.Combine(dir, l.Name + ".png");
         var body = string.Concat(l.Paragraphs.Select(p => $"<p>{p.Html}</p>"));
+        // A headline column on the right, then the paragraphs in two tiers beside it.
+        if (l.Head is not null) body = $"<h1 class=\"head\">{Enc(l.Head)}</h1><div class=\"mc\">{body}</div>";
         var box = l.Vertical
             ? $"writing-mode:vertical-rl;box-sizing:border-box;width:{l.W}px;height:{l.H}px;padding:100px 90px;"
             : $"box-sizing:border-box;width:{l.W}px;padding:90px 100px;";
@@ -157,7 +180,9 @@ public static class HardPages
             <!DOCTYPE html><html lang="ja"><head><meta charset="utf-8"><style>
             html,body{margin:0;width:{{l.W}}px;height:{{l.H}}px;overflow:hidden}
             body{background:#f5efe2;color:#2a251f;font-family:"{{l.Font}}",serif}
-            .t{ {{box}} font-size:{{l.Size}}px;line-height:{{l.LineHeight}};letter-spacing:.03em}
+            .t{ {{box}} font-size:{{l.Size}}px;line-height:{{l.LineHeight}};letter-spacing:.03em;{{l.BoxCss}} }
+            .head{margin:0 0 0 1.2em;font-size:1.6em;line-height:1.3;font-weight:bold}
+            .mc{height:100%;column-count:2;column-gap:2.5em}
             p{margin:0;text-indent:1em}
             .t p{ {{l.Css}} }
             rt{font-size:.5em}
@@ -166,7 +191,8 @@ public static class HardPages
             </style></head><body><div class="t">{{body}}</div></body></html>
             """, new UTF8Encoding(false));
         if (browser is not null && !File.Exists(png)) Pages.Render(browser, html, png, l.W, l.H, dir);
-        return new Pages.Page(l.Name, png, l.Paragraphs.Select(p => p.Text).ToArray(), l.Vertical, Photo: false);
+        var truth = l.Head is null ? l.Paragraphs.Select(p => p.Text) : l.Paragraphs.Select(p => p.Text).Prepend(l.Head);
+        return new Pages.Page(l.Name, png, truth.ToArray(), l.Vertical, Photo: false);
     }
 
     private static Pages.Page Turn(Pages.Page p, RotateFlags flag, string tag)

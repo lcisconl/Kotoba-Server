@@ -20,7 +20,8 @@ using Kotoba.Ocr;
 //            --sideways  scores the horizontal pages turned 90° both ways instead (a photo without
 //                        orientation; written to <outDir>/sideways): they must be read as rotated lines
 //   --hard:  hard layouts (ruby, 傍点, letter-spacing, 縦中横 + Latin, column-initial 「, a sign, a page
-//            turned 180°, a list turned 90°), flat, curved and photographed (see HardPages.cs), grouped
+//            turned 180°, a list turned 90°, pages in two or three tiers 段組 and with a headline
+//            column), flat, curved and photographed (see HardPages.cs), grouped
 //            by layout; takes --verbose, --only and --strips like --pages
 //   --dir <folder>: scores the images of a folder in the format of DirPages (truth .txt beside each
 //            image, optional .json with category), grouped by category, with the same rows as --pages;

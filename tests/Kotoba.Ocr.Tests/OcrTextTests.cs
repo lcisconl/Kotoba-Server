@@ -332,6 +332,84 @@ public class OcrTextTests
             Column(d2, 2, indent: 0.4, cells: 24.6), Column(n2, 3, indent: 1, cells: 23.6)));
     }
 
+    // ---- pages set in tiers (段組) -------------------------------------------------------------
+
+    // Tiers of 12 cells: the first from y = 100, the second below a gutter of 2.5 cells. Lines come
+    // in reading order (Geometry.ReadingOrder reads such a page tier by tier).
+    private const double Tier2 = 100 + 12 * Em + 2.5 * Em;
+
+    [Fact]
+    public void Paragraph_runs_on_from_one_tier_into_the_next()
+    {
+        Assert.Equal(T(11, 0) + T(12, 1) + T(12, 2) + T(12, 3) + T(12, 4) + T(5, 5), Join(
+            Column(T(11, 0), 0, indent: 1), Column(T(12, 1), 1), Column(T(12, 2), 2), Column(T(12, 3), 3),
+            Column(T(12, 4), 0, top: Tier2), Column(T(5, 5), 1, top: Tier2)));
+    }
+
+    [Fact]
+    public void Next_tier_wraps_on_and_keeps_its_own_paragraphs()
+    {
+        // Tier 2: the run-on column, then a paragraph of its own (indented).
+        Assert.Equal(T(11, 0) + T(12, 1) + T(12, 2) + T(4, 3) + "\n" + T(11, 4) + T(12, 5) + T(3, 6), Join(
+            Column(T(11, 0), 0, indent: 1), Column(T(12, 1), 1), Column(T(12, 2), 2),
+            Column(T(4, 3), 0, top: Tier2),
+            Column(T(11, 4), 1, indent: 1, top: Tier2), Column(T(12, 5), 2, top: Tier2), Column(T(3, 6), 3, top: Tier2)));
+    }
+
+    [Fact]
+    public void Indented_first_column_of_the_next_tier_starts_a_paragraph()
+    {
+        Assert.Equal(T(11, 0) + T(12, 1) + T(12, 2) + "\n" + T(11, 3) + T(4, 4), Join(
+            Column(T(11, 0), 0, indent: 1), Column(T(12, 1), 1), Column(T(12, 2), 2),
+            Column(T(11, 3), 0, indent: 1, top: Tier2), Column(T(4, 4), 1, top: Tier2)));
+    }
+
+    [Fact]
+    public void Tier_ending_with_a_short_column_ends_its_paragraph()
+    {
+        Assert.Equal(T(11, 0) + T(12, 1) + T(5, 2) + "\n" + T(12, 3) + T(4, 4), Join(
+            Column(T(11, 0), 0, indent: 1), Column(T(12, 1), 1), Column(T(5, 2), 2),
+            Column(T(12, 3), 0, top: Tier2), Column(T(4, 4), 1, top: Tier2)));
+    }
+
+    [Fact]
+    public void Single_column_tier_runs_on_only_from_a_cut_sentence()
+    {
+        var head = new[] { Column(T(11, 0), 0, indent: 1), Column(T(12, 1), 1) };
+        // Mid-sentence: the sentence goes on below the gutter.
+        Assert.Equal(T(11, 0) + T(12, 1) + T(12, 2) + T(4, 3), Join([.. head, Column(T(12, 2), 2), Column(T(4, 3), 0, top: Tier2)]));
+        // After a full stop the lone column below could be a new paragraph: keep the break.
+        var ended = T(11, 2) + "。";
+        Assert.Equal(T(11, 0) + T(12, 1) + ended + "\n" + T(4, 3), Join([.. head, Column(ended, 2), Column(T(4, 3), 0, top: Tier2)]));
+    }
+
+    [Fact]
+    public void Page_number_below_the_last_column_is_not_glued_to_it()
+    {
+        var number = Line("12", Rect(560, 1500, 610, 1530));
+        Assert.Equal(T(24, 0) + T(25, 1) + "\n12", Join(Column(T(24, 0), 0, indent: 1), Column(T(25, 1), 1), number));
+    }
+
+    [Fact]
+    public void Tilted_two_character_box_closing_a_paragraph_still_wraps()
+    {
+        // The last tier of a curved photo: the detector tilted the box of "る。" by about 8°.
+        static OcrResultLine L(string t, params double[] p) => new([[p[0], p[1]], [p[2], p[3]], [p[4], p[5]], [p[6], p[7]]], t, true, 0.9);
+        OcrResultLine[] lines =
+        [
+            L("夕方になると、提灯に一", 960, 1020, 989, 1021, 984, 1331, 954, 1331),
+            L("斉に明かりがともされる。", 911, 990, 940, 990, 936, 1322, 906, 1322),
+            L("山のふもとから見上げる", 862, 988, 892, 988, 887, 1304, 857, 1303),
+            L("と、まるで光の川が流れて", 812, 987, 842, 988, 837, 1328, 807, 1327),
+            L("いるように見えるそうだ。", 763, 987, 793, 987, 788, 1315, 758, 1315),
+            L("祭りが終わると、村には", 714, 1009, 743, 1009, 738, 1324, 709, 1324),
+            L("本格的な冬が近づいてく", 664, 980, 694, 980, 690, 1294, 660, 1294),
+            L("る。", 617, 982, 640, 978, 646, 1020, 623, 1023),
+        ];
+        Assert.Equal("夕方になると、提灯に一斉に明かりがともされる。山のふもとから見上げると、まるで光の川が流れているように見えるそうだ。\n"
+            + "祭りが終わると、村には本格的な冬が近づいてくる。", Join(lines));
+    }
+
     // ---- results and offsets ------------------------------------------------------------------
 
     [Fact]

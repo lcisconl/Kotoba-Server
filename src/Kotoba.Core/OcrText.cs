@@ -20,6 +20,11 @@ namespace Kotoba.Core;
 /// results are one line per text block (bubble) and stay separate.
 /// </para>
 /// <para>
+/// On a vertical page set in tiers (段組), read tier by tier, each tier is a block of its own; a
+/// paragraph runs on from the last column of a tier to the first column of the tier below under the
+/// same conditions as a wrap inside a block (<see cref="ContinuesInNextTier"/>).
+/// </para>
+/// <para>
 /// A wrong wrap glues two items into one "sentence" (it reaches the sentence panel, the tokens and
 /// the translation), while a wrong break only splits a paragraph, so weak evidence keeps the break.
 /// Known limits, which still wrap: lists of items of equal width (cut-off headlines ending "…",
@@ -128,6 +133,13 @@ public static class OcrText
             for (var k = 1; k < block.Count; k++)
                 if (wraps[k]) sep[block[k]] = WrapSeparator(lines[block[k - 1]].Text, lines[block[k]].Text);
         }
+        // On a page set in tiers (段組; Geometry.ReadingOrder reads it tier by tier) a paragraph runs on
+        // from the last column of one tier to the first column of the tier below.
+        for (var b = 1; b < blocks.Count; b++)
+        {
+            if (ContinuesInNextTier(blocks[b - 1].Select(i => items[i]).ToList(), blocks[b].Select(i => items[i]).ToList()))
+                sep[blocks[b][0]] = WrapSeparator(lines[blocks[b - 1][^1]].Text, lines[blocks[b][0]].Text);
+        }
         return sep;
     }
 
@@ -170,12 +182,14 @@ public static class OcrText
         return (down ? y : x) < 0 ? (-x, -y) : (x, y);
     }
 
-    /// <summary>Reading axis u of lines laid out in direction <paramref name="dir"/>: the mean of their axes.</summary>
+    /// <summary>Reading axis u of lines laid out in direction <paramref name="dir"/>: the mean of their
+    /// axes weighted by length (the detector tilts a two-character box by several degrees, which
+    /// would make a long line next to it look thick across a frame turned that far).</summary>
     private static (double X, double Y) Frame(IEnumerable<Item> items, Dir dir)
     {
         double sx = 0, sy = 0;
         foreach (var it in items)
-            if (it.Axis is { } a && it.Dir == dir) { sx += a.X; sy += a.Y; }
+            if (it.Axis is { } a && it.Dir == dir) { sx += a.X * it.Length; sy += a.Y * it.Length; }
         var len = Math.Sqrt(sx * sx + sy * sy);
         return len > 1e-9 ? (sx / len, sy / len) : dir == Dir.Vertical ? (0, 1) : (1, 0);
     }
@@ -273,6 +287,55 @@ public static class OcrText
                 && !TextStartsParagraph(block[k - 1].Text, block[k].Text);
         }
         return wraps;
+    }
+
+    /// <summary>
+    /// Whether vertical block <paramref name="b"/> is the next tier of block <paramref name="a"/> and
+    /// the paragraph at the end of a runs on into b. b lies wholly below a (across the gutter), starts
+    /// again on the side of a's first column and shares a's width; both are set in the same size. As
+    /// for a wrap inside a block (<see cref="Wraps"/>), a's last column must be wrapped text reaching
+    /// a's far edge, confirmed by another column before it, and b's first column must start at b's
+    /// near edge. When b is a single column it has no edge to compare with, so only a sentence cut by
+    /// the gutter runs on.
+    /// </summary>
+    private static bool ContinuesInNextTier(List<Item> a, List<Item> b)
+    {
+        if (a.Count < 2 || a[^1].Dir != Dir.Vertical || b[0].Dir != Dir.Vertical) return false;
+        var u = Frame(a.Concat(b), Dir.Vertical);
+        var sa = a.Select(x => Project(x, u)).ToArray();
+        var sb = b.Select(x => Project(x, u)).ToArray();
+        double em = CharSize(a), emB = CharSize(b);
+        if (em <= 0 || emB <= 0 || Math.Max(em, emB) > WrapSizeRatio * Math.Min(em, emB)) return false;
+        var last = sa[^1];
+        var first = sb[0];
+        if (last.Length >= 4 * last.Thickness && first.Length >= 4 * first.Thickness
+            && Math.Max(last.Thickness, first.Thickness) > WrapSizeRatio * Math.Min(last.Thickness, first.Thickness)) return false;
+
+        // Placement: below a, back on the first-column side, sharing a's width.
+        if (sb.Min(s => s.Start) < sa.Max(s => s.End) - 0.5 * em) return false;
+        if (first.Cross > last.Cross - 0.5 * em) return false;
+        double a0 = sa.Min(s => s.Cross0), a1 = sa.Max(s => s.Cross1), b0 = sb.Min(s => s.Cross0), b1 = sb.Max(s => s.Cross1);
+        if (Math.Min(a1, b1) - Math.Max(a0, b0) < 0.5 * Math.Min(a1 - a0, b1 - b0)) return false;
+
+        // a's last column is wrapped text that reaches a's far edge, and another column confirms the edge.
+        var prev = a[^1].Text;
+        var cur = b[0].Text;
+        var sentence = EndsSentence(prev);
+        int n = a.Count, from = Math.Max(0, n - 1 - EdgeWindow);
+        var far = double.MinValue;
+        for (var j = from; j < n; j++) far = Math.Max(far, sa[j].End);
+        if (far - last.End > (sentence ? ShortEmAfterSentence : ShortEm) * em || last.Length < MinWrapEm * em) return false;
+        var confirmed = !sentence && (n - 1 - from < 2 || EndsSentence(cur));
+        for (var j = from; j < n - 1; j++)
+            if (sa[j].End >= last.End - (sentence ? ConfirmEmAfterSentence : ConfirmEm) * em) confirmed = true;
+        if (!confirmed) return false;
+
+        // b's first column starts at b's near edge.
+        if (b.Count < 2 && sentence) return false;
+        double Start(int j) => sb[j].Start - (OpensWithBracket(b[j].Text) ? BracketInkEm * em : 0);
+        var near = double.MaxValue;
+        for (var j = 0; j < Math.Min(b.Count, EdgeWindow + 1); j++) near = Math.Min(near, Start(j));
+        return Start(0) - near <= IndentEm * em && !TextStartsParagraph(prev, cur);
     }
 
     /// <summary>
