@@ -1,5 +1,6 @@
 #!/bin/sh
-# Downloads, verifies and unpacks Kotoba's dictionaries and models on the NAS. Idempotent.
+# Downloads, verifies and unpacks Kotoba's dictionaries and models on the NAS, and prepares the
+# folders the containers write to. Idempotent.
 # Runs inside a throwaway Alpine container, so the NAS only needs Docker:
 #   docker run --rm -v "$PWD/data:/data" -v "$PWD/deploy/provision:/p:ro" alpine:3.21 sh /p/provision.sh /data
 #   (add --optional to also fetch the 2.5 GB LLM model)
@@ -8,6 +9,16 @@ DATA="${1:-/data}"
 OPTIONAL=0
 [ "${2:-}" = "--optional" ] && OPTIONAL=1
 MANIFEST="$(dirname "$0")/manifest.json"
+
+# The api and worker containers run as UID 1654 (not root), so the folders they write to must
+# belong to that user. Done here because this script runs as root and before the first start.
+writable="uploads keys audio cache ov-cache"
+for d in $writable; do mkdir -p "$DATA/$d"; done
+if (cd "$DATA" && chown -R 1654:1654 $writable); then
+  echo "ok   writable folders ($writable) belong to UID 1654"
+else
+  echo "WARN could not give $writable to UID 1654 (run as root, or chown them on the host)"
+fi
 command -v jq >/dev/null 2>&1 || apk add --no-cache curl jq unzip tar coreutils >/dev/null
 
 failed=""

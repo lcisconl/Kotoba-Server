@@ -21,16 +21,17 @@ public sealed partial class Migrator(DataOptions options, ILogger<Migrator> logg
         await using var conn = new NpgsqlConnection(options.OwnerConnectionString);
         await conn.OpenAsync(ct);
 
-        await Exec(conn, """
-            create table if not exists schema_migrations (
-                version    text primary key,
-                applied_at timestamptz not null default now()
-            )
-            """, ct);
-        // Serialize concurrent migrators (two containers starting at once).
+        // Serialize concurrent migrators (the api and a `compose run --rm api …` starting at once). Taken
+        // before the CREATE TABLE: two concurrent "create table if not exists" can still collide.
         await Exec(conn, "select pg_advisory_lock(hashtext('kotoba_migrate'))", ct);
         try
         {
+            await Exec(conn, """
+                create table if not exists schema_migrations (
+                    version    text primary key,
+                    applied_at timestamptz not null default now()
+                )
+                """, ct);
             var applied = new HashSet<string>();
             await using (var cmd = new NpgsqlCommand("select version from schema_migrations", conn))
             await using (var r = await cmd.ExecuteReaderAsync(ct))

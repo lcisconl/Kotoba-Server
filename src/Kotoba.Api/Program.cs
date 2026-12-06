@@ -23,10 +23,17 @@ if ("ｶﾞ".Normalize(NormalizationForm.FormKC) != "ガ")
     return 2;
 }
 
-var mode = args.FirstOrDefault(a => !a.StartsWith('-')) ?? "serve";
 if (args.Contains("--healthcheck")) return await KotobaCli.HealthcheckAsync();
+// The command is the first argument; none, or an option first (--urls …), means serve.
+var mode = args.Length > 0 && !args[0].StartsWith('-') ? args[0] : "serve";
+if (mode is not ("serve" or "migrate" or "create-admin" or "import"))
+{
+    Console.Error.WriteLine($"Unknown command '{mode}'. Usage: Kotoba.Api [serve | migrate | import <what…> | create-admin --username <name> --password <password>]");
+    return 2;
+}
+using var commandMark = mode == "serve" ? null : KotobaCli.MarkCommand();
 
-var builder = WebApplication.CreateBuilder(args.Where(a => a is not ("migrate" or "create-admin" or "import")).ToArray());
+var builder = WebApplication.CreateBuilder(args.Where(a => a is not ("serve" or "migrate" or "create-admin" or "import")).ToArray());
 var kotoba = builder.Configuration.GetSection("Kotoba").Get<KotobaOptions>() ?? new KotobaOptions();
 var data = new DataOptions
 {
@@ -134,20 +141,62 @@ services.AddRateLimiter(o =>
         http.Connection.RemoteIpAddress?.ToString() ?? "unknown",
         _ => new FixedWindowRateLimiterOptions { PermitLimit = 20, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
 });
+// Any origin: clients send bearer tokens, never cookies, so a foreign page gains nothing.
 services.AddCors(o => o.AddDefaultPolicy(p =>
-{
-    var origins = kotoba.CorsOrigins.Where(o => !string.IsNullOrWhiteSpace(o)).ToArray();
-    if (origins.Length > 0) p.WithOrigins(origins);
-    else p.AllowAnyOrigin();
-    p.AllowAnyHeader().AllowAnyMethod().WithExposedHeaders("Content-Disposition");
-}));
+    p.AllowAnyOrigin().AllowAnyHeader().AllowAnyMethod().WithExposedHeaders("Content-Disposition")));
 
 var app = builder.Build();
+
+if (mode == "serve" && KotobaCli.UnwritableFolder(kotoba) is { } folder)
+{
+    Console.Error.WriteLine($"FATAL: cannot write to {folder}. The API runs as UID 1654: run deploy/provision/provision.sh "
+        + "(it prepares the data folders) or chown -R 1654:1654 that folder on the host.");
+    return 1;
+}
+
+// Schema migrations run on every start (idempotent, one process at a time under an advisory lock),
+// so deployments need no one-shot migrate container. Without an owner connection string (it only
+// comes from the environment or appsettings.Development.json) they are left to the "migrate"
+// command, so a newer image still runs under an older compose file with a separate migrate service.
+// After a NAS reboot Docker starts containers in any order, so wait a while for Postgres.
+if (mode == "migrate" || !string.IsNullOrWhiteSpace(data.OwnerConnectionString))
+{
+    const int attempts = 30;
+    for (var attempt = 1; ; attempt++)
+    {
+        try
+        {
+            await app.Services.GetRequiredService<Migrator>().MigrateAsync();
+            break;
+        }
+        catch (InvalidOperationException e) when (string.IsNullOrWhiteSpace(data.OwnerConnectionString))
+        {
+            Console.Error.WriteLine($"FATAL: {e.Message} (set ConnectionStrings__Owner)");
+            return 1;
+        }
+        catch (PostgresException e) when (e.SqlState == PostgresErrorCodes.InvalidPassword)
+        {
+            Console.Error.WriteLine($"FATAL: {e.MessageText}. KOTOBA_OWNER_DB_PASSWORD in .env must be the password the "
+                + "database was first created with (changing it later does not change the database).");
+            return 1;
+        }
+        // "tuple concurrently updated": the GRANTs collided with an import's TRUNCATE; just try again.
+        catch (NpgsqlException e) when ((e.IsTransient || e is PostgresException { SqlState: PostgresErrorCodes.InternalError, MessageText: "tuple concurrently updated" }) && attempt < attempts)
+        {
+            Console.Error.WriteLine($"Database not ready ({e.Message}), retrying in 2 s");
+            await Task.Delay(TimeSpan.FromSeconds(2));
+        }
+        catch (NpgsqlException e) when (e.IsTransient)
+        {
+            Console.Error.WriteLine($"FATAL: database not reachable after {attempts} attempts: {e.Message}");
+            return 1;
+        }
+    }
+}
 
 switch (mode)
 {
     case "migrate":
-        await app.Services.GetRequiredService<Migrator>().MigrateAsync();
         await KotobaCli.BootstrapAdminAsync(app.Services, builder.Configuration);
         Console.WriteLine("Migrations applied.");
         return 0;
@@ -203,12 +252,78 @@ internal static class KotobaCli
         {
             using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(3) };
             var res = await http.GetAsync($"http://127.0.0.1:{port}/healthz");
-            return res.IsSuccessStatusCode ? 0 : 1;
+            if (res.IsSuccessStatusCode) return 0;
         }
         catch (Exception)
         {
-            return 1;
         }
+        return CommandRunning() ? 0 : 1;
+    }
+
+    /// <summary>
+    /// Marks a running command (import, migrate, create-admin). `docker compose run --rm api import all`
+    /// starts a container that inherits the image's healthcheck but serves no HTTP; with the marker it
+    /// counts as healthy while the command works, instead of turning "unhealthy" in the NAS's Docker UI.
+    /// Only a command that is the container's main process (PID 1, as with `compose run`) is marked:
+    /// the container lives exactly as long as it does, so the marker can never outlive it, and a
+    /// command started with `docker exec` next to the server never hides a dead server.
+    /// </summary>
+    public static IDisposable? MarkCommand()
+    {
+        if (Environment.ProcessId != 1) return null;
+        try
+        {
+            File.WriteAllText(CommandMarker, Environment.ProcessId.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            return new CommandMark();
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    private static readonly string CommandMarker = Path.Combine(Path.GetTempPath(), "kotoba-command.pid");
+
+    private static bool CommandRunning()
+    {
+        try
+        {
+            if (!int.TryParse(File.ReadAllText(CommandMarker), out var pid) || pid != 1) return false;
+            using var process = System.Diagnostics.Process.GetProcessById(pid);
+            return !process.HasExited;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException)
+        {
+            return false;
+        }
+    }
+
+    private sealed class CommandMark : IDisposable
+    {
+        public void Dispose()
+        {
+            try { File.Delete(CommandMarker); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        }
+    }
+
+    /// <summary>The first data folder the API cannot create or write to (keys, uploads, audio, cache), or null.</summary>
+    public static string? UnwritableFolder(KotobaOptions o)
+    {
+        foreach (var dir in new[] { o.Keys, o.Uploads, o.Audio, o.Cache })
+        {
+            try
+            {
+                Directory.CreateDirectory(dir);
+                var probe = Path.Combine(dir, $".write-test-{Environment.ProcessId}");
+                File.WriteAllText(probe, "");
+                File.Delete(probe);
+            }
+            catch (Exception e) when (e is UnauthorizedAccessException or IOException)
+            {
+                return dir;
+            }
+        }
+        return null;
     }
 
     private static string? Arg(string[] args, string name)
@@ -287,7 +402,8 @@ internal static class KotobaCli
             if (await db.Users.AnyAsync()) return;
             await CreateUserAsync(sp, username, password, "admin");
         }
-        catch (Exception e) when (e is NpgsqlException or InvalidOperationException)
+        // DbUpdateException: another process created the same user at the same moment.
+        catch (Exception e) when (e is NpgsqlException or InvalidOperationException or DbUpdateException)
         {
             Console.Error.WriteLine($"Bootstrap admin skipped: {e.Message}");
         }

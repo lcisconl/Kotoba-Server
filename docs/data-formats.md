@@ -23,20 +23,21 @@
 | `uploads/<用户ID>/<随机ID>.<jpg\|png\|webp>` | 用户上传的图片原件 | api | **是** |
 | `keys/jwt-es256.pem` | 登录令牌签名私钥（首次启动生成）。丢失后所有设备需要重新登录 | api | **是** |
 | `audio/<前2位>/<sha256>.wav` | VOICEVOX 发音缓存，键 = SHA-256(声音, 文字, 读音, 声调) | api | 否（会重新生成） |
-| `cache/` | 导入时的临时文件 | migrate | 否 |
+| `cache/` | 导入时的临时文件 | api（`import`） | 否 |
 | `ov-cache/` | OpenVINO 编译缓存（加快 worker 启动） | worker | 否 |
-| `backups/kotoba-YYYYMMDD-HHMM.dump` | 每日 `pg_dump -Fc`，保留 14 份 | backup | **是**（复制到别处） |
 
-所有下载项的 URL、大小、SHA-256、许可都写在 `deploy/provision/manifest.json`。`provision.sh`/`provision.ps1` 会跳过已存在且校验通过的文件，所以可以重复执行。
+所有下载项的 URL、大小、SHA-256、许可都写在 `deploy/provision/manifest.json`。`provision.sh`/`provision.ps1` 会跳过已存在且校验通过的文件，所以可以重复执行。`provision.sh` 还会建好 `uploads/`、`keys/`、`audio/`、`cache/`、`ov-cache/` 并交给容器用户 UID 1654；它在 root 容器里运行，所以下载的 `dict/`、`models/` 属于 root，容器（UID 1654）只能读。
+
+数据库在 Docker 卷里，不在 `data/` 下；备份方法见 README 的「备份与恢复」。
 
 ## 2. 数据库
 
 PostgreSQL 18，库名 `kotoba`。两个角色：
 
-- `kotoba_owner`：建表、导入、备份。
+- `kotoba_owner`：迁移、导入、备份。
 - `kotoba_app`：API 和 worker 运行时使用，受行级安全（RLS）约束，每个请求只能看到自己账号的行。
 
-迁移脚本在 `src/Kotoba.Data/Migrations/`，由 `migrate` 命令按顺序执行，可重复执行。
+迁移脚本在 `src/Kotoba.Data/Migrations/`，API 每次启动时按顺序执行（已执行过的跳过，用 advisory lock 保证同一时间只有一个进程在迁移）。前提是配置了 owner 连接串（compose 里的 `ConnectionStrings__Owner`）；没有时只有 `migrate` 命令会迁移。`migrate` 命令不启动服务：执行迁移，并在还没有任何账号时按环境变量 `KOTOBA_BOOTSTRAP_ADMIN_USERNAME`/`KOTOBA_BOOTSTRAP_ADMIN_PASSWORD`（compose 从 `.env` 的 `KOTOBA_ADMIN_USERNAME`/`KOTOBA_ADMIN_PASSWORD` 传入）创建第一个管理员，然后退出。
 
 | 分组 | 表 | 说明 |
 |---|---|---|
@@ -52,8 +53,8 @@ PostgreSQL 18，库名 `kotoba`。两个角色：
 ## 3. 导入命令
 
 ```sh
-docker compose run --rm migrate import all                 # 全部
-docker compose run --rm migrate import jmdict wiktionary   # 只导入其中几项
+docker compose run --rm api import all                 # 全部
+docker compose run --rm api import jmdict wiktionary   # 只导入其中几项
 ```
 
 可选项：`wordfreq`、`kanji`、`jmdict`、`wiktionary`、`pitch`、`tatoeba`、`grammar`。

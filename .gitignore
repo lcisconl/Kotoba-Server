@@ -4,6 +4,9 @@ keys/
 .env
 appsettings.Development.json
 *.log
+# Database dumps from the README backup recipe
+*.dump
+*.dump.tmp
 
 # .NET
 bin/

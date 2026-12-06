@@ -1,10 +1,11 @@
 # Intel iGPU for OCR (OpenVINO "GPU"): the worker image variant with the Intel compute runtime.
 # Only after comparing accuracy and speed with the CPU on your NAS (README → 用核显跑 OCR).
-# Set KOTOBA_RENDER_GID to the group id of /dev/dri/renderD128 (stat -c %g /dev/dri/renderD128).
+# Set KOTOBA_RENDER_GID in .env to the group id of /dev/dri/renderD128 (stat -c %g /dev/dri/renderD128):
+# the worker runs as UID 1654 and reaches the GPU through that group.
 #   docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d
 services:
   worker:
-    image: ${KOTOBA_REGISTRY:-ghcr.io/lcisconl}/kotoba-worker:${KOTOBA_VERSION:-latest}-gpu
+    image: ghcr.io/lcisconl/kotoba-worker:${KOTOBA_VERSION:-latest}-gpu
     devices:
       - /dev/dri:/dev/dri
     group_add:

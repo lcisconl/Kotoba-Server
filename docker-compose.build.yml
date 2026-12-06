@@ -1,10 +1,11 @@
 # Build the images from this checkout instead of pulling them from GHCR:
 #   docker compose -f docker-compose.yml -f docker-compose.build.yml build
 #   docker compose -f docker-compose.yml -f docker-compose.build.yml up -d
-# GPU worker: add -f docker-compose.gpu.yml and set KOTOBA_INTEL_GPU=1 in .env.
+# GPU worker: also add -f docker-compose.gpu.yml, and build with KOTOBA_INTEL_GPU=1 in the environment
+# (or in .env) so the worker image gets the Intel compute runtime.
 # The built images get the same names as the GHCR ones, so the other commands stay the same.
 services:
-  migrate:
+  api:
     build: { context: ., dockerfile: docker/api.Dockerfile }
   worker:
     build:

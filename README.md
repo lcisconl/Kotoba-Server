@@ -18,14 +18,13 @@
 
 ```
 App（Android 原生客户端）
-        │  HTTP（局域网）或 HTTPS（Caddy，可选）
+        │  HTTP（局域网；HTTPS 用你自己的反向代理）
         ▼
 kotoba-api ── PostgreSQL 18（数据 + 任务队列，行级安全隔离各账号）
    │  分词（NMeCab + UniDic）、语法识别、词典、FSRS、导入导出、AI 任务调度
    ├── voicevox（语音合成，CPU）
    ├── llama（llama.cpp + Qwen3-4B，AI 释义、例句翻译、语法说明翻译、整句语法解析）
 kotoba-worker（OCR：PP-OCRv6 / OpenVINO；漫画 OCR：manga-ocr / ONNX Runtime）
-backup（每天 pg_dump，保留 14 份）
 ```
 
 仓库结构：
@@ -36,7 +35,7 @@ backup（每天 pg_dump，保留 14 份）
 | `tests/`、`tools/` | 单元测试；端到端测试 `tools/smoke`、语法规则统计 `tools/grammar-lab` 等开发工具 |
 | `docker/` | 两个镜像的 Dockerfile |
 | `docker-compose*.yml`、`.env.example` | 部署配置（见 [Docker 配置文件](#docker-配置文件)） |
-| `deploy/` | 词典和模型下载脚本（`provision/`）、Caddy 配置 |
+| `deploy/` | 词典和模型下载脚本（`provision/`） |
 | `docs/` | 接口契约 `api.md`（服务器和 App 共同遵守）、技术选型 `backend-stack.md`、语法功能设计 `grammar-design.md`、数据格式 `data-formats.md` |
 | `.github/workflows/` | CI（构建和测试）与发布（构建镜像推到 GHCR） |
 
@@ -46,7 +45,7 @@ backup（每天 pg_dump，保留 14 份）
 
 | 项目 | 大致需求 |
 |---|---|
-| 内存 | 各容器上限合计约 15 GB；平时实际占用 5–8 GB（不开 AI 时更少） |
+| 内存 | 各容器上限合计约 14 GB；平时实际占用 5–8 GB（不开 AI 时更少） |
 | 磁盘 | 词典和模型约 1.5 GB，大模型 2.5 GB，镜像约 5 GB，加上数据库和图片 |
 | 速度参考（开发机实测，CPU） | 照片 OCR 约 0.3 s/张；漫画约 1 s/页；分词约 19 万字/秒；8505 上会慢一些 |
 
@@ -66,7 +65,14 @@ backup（每天 pg_dump，保留 14 份）
   cd kotoba
   ```
 
-- **下载发布包**：在 [Releases](https://github.com/lcisconl/Kotoba-Server/releases) 下载 `kotoba-server-vX.Y.Z.tar.gz`，解压到 `/volume1/docker/kotoba`。包里有 compose 文件、下载脚本，`.env.example` 已固定为该版本。
+- **下载发布包**：在 [Releases](https://github.com/lcisconl/Kotoba-Server/releases) 下载 `kotoba-server-vX.Y.Z.tar.gz`，放到 `/volume1/docker`。包里只有一个顶层文件夹 `kotoba-server-vX.Y.Z/`，里面有 compose 文件、下载脚本（`deploy/`）、README 和已固定为该版本的 `.env.example`。下面的命令把它直接解压成 `kotoba` 文件夹：
+
+  ```sh
+  cd /volume1/docker
+  mkdir kotoba
+  tar -xzf kotoba-server-vX.Y.Z.tar.gz --strip-components=1 -C kotoba
+  cd kotoba
+  ```
 
 然后：
 
@@ -75,7 +81,7 @@ cp .env.example .env
 vi .env          # 修改所有密码；KOTOBA_ADMIN_USERNAME / KOTOBA_ADMIN_PASSWORD 是第一个管理员
 ```
 
-`.env` 里的 `KOTOBA_VERSION` 决定用哪个版本的镜像，建议写成具体版本号（如 `0.1.0`），升级时再改。
+`.env` 里的 `KOTOBA_VERSION` 决定用哪个版本的镜像，建议写成具体版本号（如 `0.4.0`；发布包的 `.env.example` 里已经写好），升级时再改。这些 compose 文件需要 0.4.0 或更新的 `kotoba-api`/`kotoba-worker` 镜像；更早的版本请用那个版本 Release 里自带的 compose 文件。
 
 ### 2. 下载词典和模型（约 1.5 GB，可断点续传，SHA-256 校验）
 
@@ -83,19 +89,24 @@ vi .env          # 修改所有密码；KOTOBA_ADMIN_USERNAME / KOTOBA_ADMIN_PAS
 docker run --rm -v "$PWD/data:/data" -v "$PWD/deploy/provision:/p:ro" alpine:3.21 sh /p/provision.sh /data --optional
 ```
 
-`--optional` 会额外下载 AI 用的 Qwen3-4B 模型（2.5 GB）。不加就没有 AI 释义、翻译和语法中文说明，其他功能照常。
+`--optional` 会额外下载 AI 用的 Qwen3-4B 模型（2.5 GB）。不加就没有 AI 释义、翻译和语法中文说明，其他功能照常：`llama` 容器照样运行，只是空闲等待（日志里是 `No model … AI features are off`）。以后想用 AI，再执行一次上面带 `--optional` 的命令，然后 `docker compose restart llama`，再按第 4 步执行 `docker compose run --rm api import grammar`，给语法说明排队翻译。
 
-### 3. 拉取镜像、建表、导入词典和语法
+这个脚本还会建好容器要写入的目录（`uploads`、`keys`、`audio`、`cache`、`ov-cache`），并把它们交给容器用户 UID 1654。`api` 和 `worker` 不以 root 运行，所以第一次启动前必须先执行这一步。
+
+> 如果在 `.env` 里改了 `KOTOBA_DATA`，本文命令里的 `$PWD/data`、`data/` 都要换成那个目录（例如 `-v "/volume2/kotoba-data:/data"`）。
+
+### 3. 启动
 
 ```sh
-docker compose pull                          # 从 GHCR 拉取镜像
-docker compose run --rm migrate              # 建表，并按 .env 创建第一个管理员
-docker compose run --rm migrate import all   # 导入全部词典和语法（JMdict、Tomoshi、汉字、例句、声调、语法……）
+docker compose pull      # 从 GHCR 拉取镜像
+docker compose up -d     # api 每次启动时自动建表/升级数据库；第一次启动时按 .env 创建管理员
+docker compose ps        # 五个容器都在运行（没下载大模型时 llama 也在运行，只是空闲），api 显示 healthy
+curl http://localhost:8080/api/health
 ```
 
-导入只需做一次（词典更新后再执行一次即可，可重复执行），在 8505 上大约 3–5 分钟。导入日志会打印等级估计模型的准确率，以及语法规则的识别率报告。
+`health` 返回各服务状态。`voicevox`、`llm` 刚启动时可能是 `false`，加载完后会变成 `true`；没下载大模型时 `llm` 一直是 `false`。
 
-语法点的中文说明由本地大模型在后台翻译（826 条，在 8505 上大约需要几个小时，期间先显示英文原文）。如果第一次部署时没有下载大模型，之后补上模型并重启 `llama` 后，再执行一次 `docker compose run --rm migrate import grammar` 即可重新排队翻译。
+如果 `up -d` 报 `dependency failed to start: container kotoba-api-1 is unhealthy`，见[常见问题](#常见问题)。
 
 > 如果 `docker compose pull` 提示 `unauthorized` 或 `denied`：GHCR 上的镜像默认是私有的。到 GitHub 的 Packages 页面把 `kotoba-api`、`kotoba-worker` 设为 Public；或者在 NAS 上先登录（需要有 `read:packages` 权限的 Personal Access Token）：
 >
@@ -103,15 +114,15 @@ docker compose run --rm migrate import all   # 导入全部词典和语法（JMd
 > echo <TOKEN> | docker login ghcr.io -u lcisconl --password-stdin
 > ```
 
-### 4. 启动
+### 4. 导入词典和语法
 
 ```sh
-docker compose up -d
-docker compose ps        # api 显示 healthy 即可
-curl http://localhost:8080/api/health
+docker compose run --rm api import all   # 导入全部词典和语法（JMdict、Tomoshi、汉字、例句、声调、语法……）
 ```
 
-`health` 返回各服务状态。`voicevox`、`llm` 刚启动时可能是 `false`，加载完后会变成 `true`。
+`run --rm` 用 api 镜像起一个临时容器，导入完自动删除，不会留在 NAS 的容器列表里。导入只需做一次（词典更新后再执行一次即可，可重复执行），在 8505 上大约 3–5 分钟。导入日志会打印等级估计模型的准确率，以及语法规则的识别率报告。
+
+语法点的中文说明由本地大模型在后台翻译（826 条，在 8505 上大约需要几个小时，期间先显示英文原文）。如果第一次部署时没有下载大模型，之后补上模型（带 `--optional` 再执行一次第 2 步）并 `docker compose restart llama` 后，再执行一次 `docker compose run --rm api import grammar` 即可重新排队翻译。
 
 ### 5. 连接 App
 
@@ -120,47 +131,44 @@ curl http://localhost:8080/api/health
 
 ## Docker 配置文件
 
-部署只需要下面这几个文件（都在仓库根目录，发布包里也有）。
+部署用到下面这几个文件（都在仓库根目录）。发布包里有 `docker-compose.yml`、`docker-compose.gpu.yml`、`.env.example` 和 `deploy/`；没有 `docker-compose.build.yml`（用源码构建需要克隆仓库）。
 
 | 文件 | 作用 |
 |---|---|
 | `docker-compose.yml` | 全部服务，镜像来自 GHCR |
 | `.env` | 从 `.env.example` 复制，填写密码、版本、端口等 |
 | `docker-compose.gpu.yml` | 可选：worker 换成带 Intel 核显驱动的 `-gpu` 镜像 |
-| `docker-compose.build.yml` | 可选：不从 GHCR 拉取，用源码在本机构建镜像 |
-| `deploy/Caddyfile` | 可选：HTTPS 反向代理（`--profile https`） |
-| `deploy/provision/` | 词典和模型下载脚本及清单 |
+| `docker-compose.build.yml` | 可选：不从 GHCR 拉取，用源码在本机构建镜像（只在仓库里） |
+| `deploy/provision/` | 词典和模型下载脚本及清单；也负责准备可写目录 |
 
 容器和数据目录：
 
 | 服务 | 镜像 | 说明 |
 |---|---|---|
 | `postgres` | `postgres:18.7` | 数据库，数据在 Docker 卷 `kotoba_pgdata` |
-| `init-perms` | `alpine:3.21` | 每次启动把 `data/` 下的可写目录交给容器用户（UID 1654） |
-| `migrate` | `kotoba-api` | 一次性：建表/升级；也用来导入（`run --rm migrate import …`） |
-| `api` | `kotoba-api` | 接口，端口 `KOTOBA_HTTP_PORT`（默认 8080） |
+| `api` | `kotoba-api` | 接口，端口 `KOTOBA_HTTP_PORT`（默认 8080）；每次启动先升级数据库；导入也用它（`run --rm api import …`） |
 | `worker` | `kotoba-worker` | OCR 和漫画 OCR |
 | `voicevox` | `voicevox/voicevox_engine` | 语音合成（CPU） |
-| `llama` | `ghcr.io/ggml-org/llama.cpp` | 本地大模型（Qwen3-4B） |
-| `backup` | `postgres:18.7` | 每天备份数据库到 `data/backups/` |
-| `caddy` | `caddy` | 可选 HTTPS（profile `https`） |
+| `llama` | `ghcr.io/ggml-org/llama.cpp` | 本地大模型（Qwen3-4B）；没下载模型时空闲等待，AI 功能关闭 |
 
-`data/`（`KOTOBA_DATA`）里：`dict/`、`models/`（下载的词典和模型，只读挂载）、`uploads/`（上传的图片）、`keys/`（登录令牌签名密钥）、`audio/`（发音缓存）、`cache/`、`ov-cache/`、`backups/`。数据库、任务队列和网络只在容器内部（`backend` 网络没有外网），只有 `api`（和可选的 `caddy`）对外开放端口。
+这五个容器都是常驻的，没有一次性容器，NAS 的 Docker 界面里应该全部显示为运行中（没下载大模型时 `llama` 也是运行中，只是空闲）。
+
+`data/`（`KOTOBA_DATA`）里：`dict/`、`models/`（下载的词典和模型，由第 2 步以 root 写入，容器只能读）、`uploads/`（上传的图片）、`keys/`（登录令牌签名密钥）、`audio/`（发音缓存）、`cache/`、`ov-cache/`。`api` 挂载整个 `data/`；`worker` 处理用户上传的图片，只挂载 `models/`、`uploads/`（只读）和 `ov-cache/`，拿不到签名密钥，数据库也只用受行级安全限制的账号。`api` 和 `worker` 以 UID 1654 运行（不是 root）。数据库、任务队列和推理服务只在容器内部（`backend` 网络没有外网），只有 `api` 对外开放端口。
 
 ### docker-compose.yml
 
 ```yaml
 # Kotoba server on a home NAS. See README.md (部署) for the step-by-step guide.
 # Images come from GHCR (built by .github/workflows/release.yml for every release tag).
-#   docker compose pull && docker compose up -d                  # postgres, migrate, api, worker, voicevox, llama, backup
-#   docker compose --profile https up -d                         # + Caddy HTTPS reverse proxy
+#   docker compose pull && docker compose up -d                  # postgres, api, worker, voicevox, llama
+#   docker compose run --rm api import all                       # import dictionaries and grammar
 #   docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d     # worker on the Intel iGPU
 #   docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build   # build from this checkout
+# HTTPS is up to you: put your own reverse proxy in front of KOTOBA_HTTP_PORT.
 name: kotoba
 
-x-app-env: &app-env
+x-app-db: &app-db
   ConnectionStrings__App: "Host=postgres;Port=5432;Database=kotoba;Username=kotoba_app;Password=${KOTOBA_APP_DB_PASSWORD:?set in .env};Pooling=true;No Reset On Close=false;Multiplexing=false;GSS Encryption Mode=Disable"
-  TZ: ${TZ:-Asia/Tokyo}
 
 services:
   postgres:
@@ -170,7 +178,6 @@ services:
       POSTGRES_USER: kotoba_owner
       POSTGRES_PASSWORD: ${KOTOBA_OWNER_DB_PASSWORD:?set in .env}
       POSTGRES_DB: kotoba
-      TZ: ${TZ:-Asia/Tokyo}
     volumes:
       - pgdata:/var/lib/postgresql
     healthcheck:
@@ -181,71 +188,39 @@ services:
     mem_limit: 2g
     networks: [backend]
 
-  # Makes the data folders writable by the app user (UID 1654) — runs once per start.
-  init-perms:
-    image: alpine:3.21
-    command: ["sh", "-c", "mkdir -p /data/uploads /data/keys /data/audio /data/cache /data/ov-cache /data/backups && chown -R 1654:1654 /data/uploads /data/keys /data/audio /data/cache /data/ov-cache"]
-    volumes:
-      - ${KOTOBA_DATA:-./data}:/data
-    restart: "no"
-    network_mode: none
-
-  # One-shot: schema migrations (as the owner role). Also used for imports:
-  #   docker compose run --rm migrate import all
-  migrate:
-    image: ${KOTOBA_REGISTRY:-ghcr.io/lcisconl}/kotoba-api:${KOTOBA_VERSION:-latest}
-    command: ["migrate"]
+  # Applies database migrations on every start (owner role), then serves the app as the
+  # row-level-security role. Creates the first administrator while there is no user yet.
+  api:
+    image: ghcr.io/lcisconl/kotoba-api:${KOTOBA_VERSION:-latest}
+    restart: unless-stopped
     environment:
-      <<: *app-env
+      <<: *app-db
       ConnectionStrings__Owner: "Host=postgres;Port=5432;Database=kotoba;Username=kotoba_owner;Password=${KOTOBA_OWNER_DB_PASSWORD};GSS Encryption Mode=Disable"
       Kotoba__AppRolePassword: ${KOTOBA_APP_DB_PASSWORD}
       KOTOBA_BOOTSTRAP_ADMIN_USERNAME: ${KOTOBA_ADMIN_USERNAME:-}
       KOTOBA_BOOTSTRAP_ADMIN_PASSWORD: ${KOTOBA_ADMIN_PASSWORD:-}
-    volumes:
-      - ${KOTOBA_DATA:-./data}/dict:/data/dict:ro
-      - ${KOTOBA_DATA:-./data}/cache:/data/cache
-      - ${KOTOBA_DATA:-./data}/keys:/data/keys
-    depends_on:
-      postgres: { condition: service_healthy }
-      init-perms: { condition: service_completed_successfully }
-    restart: "no"
-    networks: [backend]
-
-  api:
-    image: ${KOTOBA_REGISTRY:-ghcr.io/lcisconl}/kotoba-api:${KOTOBA_VERSION:-latest}
-    restart: unless-stopped
-    environment:
-      <<: *app-env
-      Kotoba__VoicevoxUrl: http://voicevox:50021
-      Kotoba__LlmUrl: http://llama:8080
-      Kotoba__CorsOrigins__0: ${KOTOBA_CORS_ORIGIN:-}
     ports:
       - "${KOTOBA_HTTP_PORT:-8080}:8080"
     volumes:
-      - ${KOTOBA_DATA:-./data}/dict:/data/dict:ro
-      - ${KOTOBA_DATA:-./data}/uploads:/data/uploads
-      - ${KOTOBA_DATA:-./data}/keys:/data/keys
-      - ${KOTOBA_DATA:-./data}/audio:/data/audio
-      - ${KOTOBA_DATA:-./data}/cache:/data/cache
+      - ${KOTOBA_DATA:-./data}:/data
     depends_on:
-      migrate: { condition: service_completed_successfully }
+      postgres: { condition: service_healthy }
     mem_limit: 3g
     cpus: 4
-    networks: [backend, frontend]
+    networks: [backend, default]
 
+  # OCR of uploaded images. Gets the app role only and no signing keys: it parses untrusted files.
   worker:
-    image: ${KOTOBA_REGISTRY:-ghcr.io/lcisconl}/kotoba-worker:${KOTOBA_VERSION:-latest}
+    image: ghcr.io/lcisconl/kotoba-worker:${KOTOBA_VERSION:-latest}
     restart: unless-stopped
     environment:
-      <<: *app-env
-      Ocr__Device: ${KOTOBA_OCR_DEVICE:-CPU}
-      Ocr__Threads: "3"
+      <<: *app-db
     volumes:
       - ${KOTOBA_DATA:-./data}/models:/data/models:ro
-      - ${KOTOBA_DATA:-./data}/uploads:/data/uploads
+      - ${KOTOBA_DATA:-./data}/uploads:/data/uploads:ro
       - ${KOTOBA_DATA:-./data}/ov-cache:/data/ov-cache
     depends_on:
-      migrate: { condition: service_completed_successfully }
+      api: { condition: service_healthy }
     mem_limit: 3g
     cpus: 3
     networks: [backend]
@@ -260,71 +235,32 @@ services:
   llama:
     image: ghcr.io/ggml-org/llama.cpp:server-v1.1.1
     restart: unless-stopped
+    # Without the optional model (provision.sh --optional) it waits idle instead of restarting in a
+    # loop, and the AI features stay off. After downloading the model: docker compose restart llama
+    entrypoint: ["/bin/sh", "-c"]
     command:
-      - "-m"
-      - "/models/Qwen3-4B-Instruct-2507-Q4_K_M.gguf"
-      - "--host"
-      - "0.0.0.0"
-      - "--port"
-      - "8080"
-      - "-c"
-      - "4096"
-      - "-t"
-      - "4"
-      - "--parallel"
-      - "1"
+      - |
+        m=/models/Qwen3-4B-Instruct-2507-Q4_K_M.gguf
+        if [ -f "$$m" ]; then exec /app/llama-server -m "$$m" --host 0.0.0.0 --port 8080 -c 4096 -t 4 --parallel 1; fi
+        echo "No model at $$m: AI features are off. Download it (provision.sh --optional), then: docker compose restart llama"
+        trap 'exit 0' TERM INT
+        while :; do sleep 86400 & wait $$!; done
+    healthcheck:
+      test: ["CMD-SHELL", "[ ! -f /models/Qwen3-4B-Instruct-2507-Q4_K_M.gguf ] || curl -fs http://localhost:8080/health"]
     volumes:
       - ${KOTOBA_DATA:-./data}/models/llm:/models:ro
     mem_limit: 4g
     cpus: 4
     networks: [backend]
 
-  # Daily pg_dump into data/backups (14 kept).
-  backup:
-    image: postgres:18.7
-    restart: unless-stopped
-    environment:
-      PGPASSWORD: ${KOTOBA_OWNER_DB_PASSWORD}
-      TZ: ${TZ:-Asia/Tokyo}
-    entrypoint: ["sh", "-c"]
-    command:
-      - |
-        while true; do
-          f=/backups/kotoba-$$(date +%Y%m%d-%H%M).dump
-          pg_dump -h postgres -U kotoba_owner -d kotoba -Fc -f "$$f" && echo "backup $$f"
-          ls -1t /backups/kotoba-*.dump 2>/dev/null | tail -n +15 | xargs -r rm -f
-          sleep 86400
-        done
-    volumes:
-      - ${KOTOBA_DATA:-./data}/backups:/backups
-    depends_on:
-      postgres: { condition: service_healthy }
-    networks: [backend]
-
-  caddy:
-    image: caddy:2.11.9-alpine
-    profiles: [https]
-    restart: unless-stopped
-    ports:
-      - "443:443"
-      - "80:80"
-    environment:
-      KOTOBA_DOMAIN: ${KOTOBA_DOMAIN:-kotoba.local}
-    volumes:
-      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
-      - caddy-data:/data
-    depends_on: [api]
-    networks: [frontend]
-
 volumes:
   pgdata:
-  caddy-data:
 
 networks:
-  # Database, inference services and the worker have no route to the internet or the LAN.
+  # Database, inference services and the worker have no route to the internet or the LAN; only the
+  # api is also on the default network (its port, and fetching articles by URL).
   backend:
     internal: true
-  frontend: {}
 ```
 
 ### .env.example
@@ -332,38 +268,30 @@ networks:
 ```sh
 # Copy to .env and change every password. Never commit .env.
 
-# Server images on GHCR (ghcr.io/lcisconl/kotoba-api, kotoba-worker). Pin a release, e.g. 0.1.0;
-# "latest" follows the newest release. Update: change it, then docker compose pull && docker compose up -d
+# Server images on GHCR (ghcr.io/lcisconl/kotoba-api, kotoba-worker). Pin a release, e.g. 0.4.0 (these
+# compose files need 0.4.0 or newer); "latest" follows the newest release. Update (see the README):
+# get the new compose files, change this, then docker compose pull && docker compose up -d --remove-orphans
 KOTOBA_VERSION=latest
-KOTOBA_REGISTRY=ghcr.io/lcisconl
 
-# Database passwords (owner = migrations/import only; app = the API and worker, row-level security applies)
+# Database passwords (owner = migrations and imports, used by the api; app = what the api and
+# worker use for requests and jobs, row-level security applies). The database keeps the owner
+# password it was first created with: changing it here later stops the api with a FATAL error.
 KOTOBA_OWNER_DB_PASSWORD=change-me-owner
 KOTOBA_APP_DB_PASSWORD=change-me-app
 
-# First administrator, created on the first migrate when no user exists yet
+# First administrator, created when the api starts and no user exists yet
 KOTOBA_ADMIN_USERNAME=admin
 KOTOBA_ADMIN_PASSWORD=change-me-admin
 
-# Where dictionaries, models, uploads, keys, audio cache and backups live on the NAS
+# Where dictionaries, models, uploads, keys and the audio cache live on the NAS. If you change it,
+# use this folder instead of $PWD/data (data/) in the README's provision.sh and chown commands.
 KOTOBA_DATA=./data
 
 # Port the app connects to (http://<NAS-IP>:8080)
 KOTOBA_HTTP_PORT=8080
 
-# Only for a browser client served from another origin (the Android app is not affected); empty = allow any origin
-KOTOBA_CORS_ORIGIN=
-
-# OCR device: CPU (default). For the Intel iGPU use docker-compose.gpu.yml (it sets GPU itself).
-KOTOBA_OCR_DEVICE=CPU
+# Only with docker-compose.gpu.yml: group id of /dev/dri/renderD128 (stat -c %g /dev/dri/renderD128)
 KOTOBA_RENDER_GID=
-# Only when building from source (docker-compose.build.yml): 1 = worker with the Intel compute runtime
-KOTOBA_INTEL_GPU=0
-
-# HTTPS (docker compose --profile https up -d): your domain name for Caddy
-KOTOBA_DOMAIN=kotoba.local
-
-TZ=Asia/Tokyo
 ```
 
 ### docker-compose.gpu.yml
@@ -371,11 +299,12 @@ TZ=Asia/Tokyo
 ```yaml
 # Intel iGPU for OCR (OpenVINO "GPU"): the worker image variant with the Intel compute runtime.
 # Only after comparing accuracy and speed with the CPU on your NAS (README → 用核显跑 OCR).
-# Set KOTOBA_RENDER_GID to the group id of /dev/dri/renderD128 (stat -c %g /dev/dri/renderD128).
+# Set KOTOBA_RENDER_GID in .env to the group id of /dev/dri/renderD128 (stat -c %g /dev/dri/renderD128):
+# the worker runs as UID 1654 and reaches the GPU through that group.
 #   docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d
 services:
   worker:
-    image: ${KOTOBA_REGISTRY:-ghcr.io/lcisconl}/kotoba-worker:${KOTOBA_VERSION:-latest}-gpu
+    image: ghcr.io/lcisconl/kotoba-worker:${KOTOBA_VERSION:-latest}-gpu
     devices:
       - /dev/dri:/dev/dri
     group_add:
@@ -390,10 +319,11 @@ services:
 # Build the images from this checkout instead of pulling them from GHCR:
 #   docker compose -f docker-compose.yml -f docker-compose.build.yml build
 #   docker compose -f docker-compose.yml -f docker-compose.build.yml up -d
-# GPU worker: add -f docker-compose.gpu.yml and set KOTOBA_INTEL_GPU=1 in .env.
+# GPU worker: also add -f docker-compose.gpu.yml, and build with KOTOBA_INTEL_GPU=1 in the environment
+# (or in .env) so the worker image gets the Intel compute runtime.
 # The built images get the same names as the GHCR ones, so the other commands stay the same.
 services:
-  migrate:
+  api:
     build: { context: ., dockerfile: docker/api.Dockerfile }
   worker:
     build:
@@ -428,34 +358,55 @@ git push origin v0.1.0
 ## 更新
 
 1. 看新版本的 Release 说明。
-2. 把 `.env` 里的 `KOTOBA_VERSION` 改成新版本号（克隆部署的话先 `git pull`，拿到新的 compose 文件和下载清单）。
-3. 执行：
+2. 拿到新版本的 compose 文件和下载脚本：
+   - 克隆部署：`git pull`。
+   - 发布包部署：下载新的 `kotoba-server-vX.Y.Z.tar.gz`，在它所在的文件夹里执行下面的命令，解压到你的部署文件夹（放 `.env` 和 `docker-compose.yml` 的那个；按第 1 步安装的就是 `/volume1/docker/kotoba`）。包里的配置文件只有 `.env.example`，没有 `.env` 和 `data/`，所以你的配置和数据不会被覆盖；compose 文件、下载脚本和 README 会换成新版本：
+
+     ```sh
+     tar -xzf kotoba-server-vX.Y.Z.tar.gz --strip-components=1 -C /volume1/docker/kotoba
+     ```
+
+3. 把 `.env` 里的 `KOTOBA_VERSION` 改成新版本号（`.env` 不会被自动修改）。
+4. 在部署文件夹里执行：
 
 ```sh
 docker compose pull
-docker compose run --rm migrate      # 数据库升级（没有新迁移时什么也不做）
-docker compose up -d
+docker compose up -d --remove-orphans    # api 启动时自动升级数据库
 ```
 
-如果 Release 说明里提到词典、语法规则或下载清单有变化，再执行：
+`--remove-orphans` 会删除 compose 文件里已经没有的容器。
+
+如果 Release 说明里提到词典、语法规则或下载清单有变化，再执行（改过 `KOTOBA_DATA` 的话把 `$PWD/data` 换成那个目录）：
 
 ```sh
 docker run --rm -v "$PWD/data:/data" -v "$PWD/deploy/provision:/p:ro" alpine:3.21 sh /p/provision.sh /data --optional
-docker compose run --rm migrate import all     # 或只导入变化的部分，如 import grammar
+docker compose run --rm api import all     # 或只导入变化的部分，如 import grammar
 ```
 
 已经保存的文章会在下次打开时自动按新规则重新识别语法，不需要重新导入文章。
 
-## 可选：HTTPS
+### 从 0.3.x 及更早版本升级到 0.4.0
 
-在 `.env` 设置 `KOTOBA_DOMAIN`，然后：
+0.4.0 去掉了一次性容器、自动备份和自带的 HTTPS，只剩五个常驻容器。上面的第 2 步**必须做**：旧的 compose 文件里还有 `migrate`、`init-perms`、`backup` 等服务，只改 `KOTOBA_VERSION` 不够。
 
-```sh
-docker compose --profile https up -d
-```
+- 按旧版 README 解压发布包的，部署文件夹可能是 `/volume1/docker/kotoba/kotoba-server-v0.3.0` 这样的子文件夹（看 `.env` 在哪里）。第 2 步 `-C` 后面要写这个文件夹，之后的命令也都在这个文件夹里执行。
 
-- 公网域名：Caddy 会自动申请 Let's Encrypt 证书。
-- 只在局域网用（如 `kotoba.local`）：使用 Caddy 自签 CA，手机需要信任该证书。不需要 HTTPS 时直接用 8080 即可。
+- **升级前先设好备份**：`backup` 容器没有了，不再自动备份。先按[备份与恢复](#备份与恢复)设好手动或定时的 `pg_dump`，最好顺手导出一份。`data/backups/` 里的旧备份会保留。
+- **升级前先准备好 HTTPS**（用过 `--profile https` 的才需要）：不再自带 Caddy。先配好自己的反向代理（见 [HTTPS](#https)），或者把 App 里的服务器地址改成 `http://<NAS 的局域网 IP>:8080`。
+- 然后按上面的步骤更新。`docker compose up -d --remove-orphans` 会删除旧的 `migrate`、`init-perms`、`backup`、`caddy` 容器。剩下的可以手动清理：
+
+  ```sh
+  docker network rm kotoba_frontend     # 旧网络（docker network ls 里还有的话）
+  docker volume rm kotoba_caddy-data    # Caddy 的证书（用过 HTTPS 才有）
+  rm -f deploy/Caddyfile                # 发布包部署才会留下；git pull 会自动删掉
+  ```
+
+- `.env` 里这些变量已经不用，可以删掉：`KOTOBA_REGISTRY`、`KOTOBA_DOMAIN`、`KOTOBA_CORS_ORIGIN`、`KOTOBA_OCR_DEVICE`、`KOTOBA_INTEL_GPU`（只有用 `docker-compose.build.yml` 构建 GPU 镜像时才用）、`TZ`。
+- 镜像地址固定为 `ghcr.io/lcisconl/…`。以前用 `KOTOBA_REGISTRY` 走镜像站的，现在要在 Docker 守护进程里解决（例如给 Docker 设代理；注意 `registry-mirrors` 只对 Docker Hub 有效）。
+
+## HTTPS
+
+compose 只提供 HTTP（`KOTOBA_HTTP_PORT`，默认 8080），局域网里直接用即可。需要 HTTPS 或从外网访问时，用 NAS 自带的反向代理或你自己的 Caddy、Nginx 等，转发到 `http://<NAS 的 IP>:8080`。
 
 ## 可选：用核显跑 OCR
 
@@ -475,12 +426,20 @@ docker compose --profile https up -d
 
 ## 备份与恢复
 
-- `backup` 容器每天把数据库导出到 `data/backups/`，保留 14 份。上传的图片在 `data/uploads/`，登录令牌签名密钥在 `data/keys/`，这三个目录请纳入 NAS 的备份计划。
-- 恢复：
+- 数据库在 Docker 卷 `kotoba_pgdata` 里，运行中直接复制卷里的文件不可靠，请用 `pg_dump` 导出：
+
+  ```sh
+  cd /volume1/docker/kotoba
+  docker compose exec -T postgres pg_dump -U kotoba_owner -d kotoba -Fc > kotoba.dump.tmp && mv kotoba.dump.tmp kotoba-$(date +%Y%m%d).dump
+  ls -1t kotoba-*.dump | tail -n +15 | xargs -r rm -f    # 只保留最近 14 份
+  ```
+
+  先写到临时文件，导出成功才改名，所以中途失败不会留下不完整的备份。可以把这三行存成脚本，用 NAS 的计划任务每天执行；如果直接写进 crontab，每个 `%` 都要写成 `\%`（`$(date +\%Y\%m\%d)`），否则 cron 会把 `%` 当成换行。导出的 `.dump` 文件、上传的图片（`data/uploads/`）和登录令牌签名密钥（`data/keys/`）请纳入 NAS 的备份计划。
+- 恢复（在部署文件夹里执行；0.3.x 及更早版本自动备份的文件在 `data/backups/`，恢复方法一样）：
 
   ```sh
   docker compose stop api worker
-  docker compose exec -T postgres pg_restore -U kotoba_owner -d kotoba --clean --if-exists < data/backups/kotoba-XXXX.dump
+  docker compose exec -T postgres pg_restore -U kotoba_owner -d kotoba --clean --if-exists < kotoba-XXXXXXXX.dump
   docker compose start api worker
   ```
 
@@ -491,27 +450,29 @@ docker compose --profile https up -d
 | `docker compose pull` 报 `unauthorized` / `denied` | GHCR 包是私有的：设为 Public，或先 `docker login ghcr.io`（见部署第 3 步） |
 | `manifest unknown` | `.env` 里的 `KOTOBA_VERSION` 写错了，或该版本的发布工作流还没跑完（看仓库的 Actions 页面） |
 | App 提示无法连接服务器 | 检查 IP、端口 8080 是否被 NAS 防火墙放行；手机和 NAS 在同一局域网 |
-| `api` 不健康，日志说分词词典未安装 | 重新执行部署第 2 步，确认 `data/dict/unidic-cwj-202512/sys.dic` 存在 |
+| `docker compose up -d` 报 `dependency failed to start: container kotoba-api-1 is unhealthy`（或 `… exited (1)`），或 `api` 反复重启 | 看 `docker compose logs api` 里的 `FATAL` 行。常见的两种：`cannot write to /data/…`（数据目录不可写，见下面「`FATAL: cannot write`」一行）；`password authentication failed for user "kotoba_owner"`（`.env` 的 `KOTOBA_OWNER_DB_PASSWORD` 必须和数据库第一次创建时用的密码一致，之后改 `.env` 不会改数据库里的密码，请改回原来的） |
+| 在 App 里分析文章失败，提示「分词词典未安装」（503） | 重新执行部署第 2 步，确认 `data/dict/unidic-cwj-202512/sys.dic` 存在，然后 `docker compose restart api` |
 | 图片一直「识别中」 | `docker compose logs worker`；确认 `data/models/ppocr` 已下载、worker 在运行（`/api/health` 的 `ocr` 为 true） |
 | 没有发音 | `voicevox` 容器启动需要一两分钟；`docker compose logs voicevox` |
-| AI 释义一直「生成中」 | 确认已用 `--optional` 下载模型、`llama` 容器在运行；失败的任务会在「管理后台 → 任务」显示 |
+| AI 释义一直「生成中」 | 没有大模型时 `llama` 容器也在运行，但只是空闲：`docker compose logs llama` 里有 `No model` 就说明模型没装好。用 `--optional` 执行部署第 2 步下载模型，然后 `docker compose restart llama`（`/api/health` 的 `llm` 变成 true）；失败的任务会在「管理后台 → 任务」显示 |
 | 语法没有下划线 | 在阅读页右上角点「语法」图标打开（也可以在「设置」里设为默认打开）；确认导入过 `import grammar`（`/api/grammar` 有数据） |
-| 语法说明只有英文 | 中文由本地大模型后台翻译，需要 `llama` 在运行；没有大模型时一直显示英文，功能不受影响 |
-| 权限错误（keys/uploads 无法写入） | `init-perms` 会在启动时把目录交给 UID 1654；手动：`sudo chown -R 1654:1654 data/uploads data/keys data/audio data/cache` |
+| 语法说明只有英文 | 中文由本地大模型后台翻译，需要已下载大模型（见上一行）；没有大模型时一直显示英文，功能不受影响。补上模型并重启 `llama` 后，执行 `docker compose run --rm api import grammar` 重新排队翻译 |
+| `api` 反复重启，日志 `FATAL: cannot write to /data/…` | 可写目录不属于 UID 1654：重新执行部署第 2 步（脚本会处理），或手动 `sudo chown -R 1654:1654 data/uploads data/keys data/audio data/cache data/ov-cache`（改过 `KOTOBA_DATA` 的话换成那个目录下的这几个文件夹） |
+| NAS 界面里还有 `migrate`、`init-perms`、`backup`（或 `caddy`）容器 | 旧版本留下的：先换成新的 compose 文件（见[更新](#更新)第 2 步；旧文件里还有这些服务，`--remove-orphans` 不会删），再执行 `docker compose up -d --remove-orphans` |
 
 ## 开发
 
 需要 .NET 10 SDK（版本见 `global.json`）、Docker、Node.js（端到端测试）。
 
-- **源码构建镜像**：`docker compose -f docker-compose.yml -f docker-compose.build.yml build`，之后的命令都带上这两个 `-f`。本机测试时可以在 `.env` 里设 `KOTOBA_REGISTRY=kotoba`、`KOTOBA_VERSION=local`，避免和 GHCR 的镜像名混在一起。
+- **源码构建镜像**：`docker compose -f docker-compose.yml -f docker-compose.build.yml build`，之后的命令都带上这两个 `-f`。本机测试时可以在 `.env` 里设 `KOTOBA_VERSION=local`，避免和 GHCR 上的版本混在一起。
 - **不用容器运行**：
   - 先起一个 PostgreSQL 18。
   - 把 `src/Kotoba.Api/appsettings.Development.example.json` 和 `src/Kotoba.Worker/appsettings.Development.example.json` 各复制成 `appsettings.Development.json`，改好连接串。
   - 在仓库根目录执行：
-    - `dotnet run --project src/Kotoba.Api -- migrate`
-    - `… -- import all`
+    - `dotnet run --project src/Kotoba.Api -- import all`（配置了 `ConnectionStrings:Owner` 时，每种模式启动时都会先升级数据库；只升级用 `-- migrate`，它还会在还没有任何账号时，按环境变量 `KOTOBA_BOOTSTRAP_ADMIN_USERNAME`/`KOTOBA_BOOTSTRAP_ADMIN_PASSWORD` 创建第一个管理员；也可以用 `-- create-admin --username <名字> --password <密码>`）
     - 然后 `dotnet run --project src/Kotoba.Api` 和 `dotnet run --project src/Kotoba.Worker`。
   - 数据目录默认是仓库下的 `data/`（用 `deploy/provision/provision.ps1` 或 `provision.sh` 下载）。
+  - Linux 上如果按部署第 2 步用 root 容器跑了 `provision.sh`，`uploads`、`keys`、`audio`、`cache`、`ov-cache` 会归 UID 1654 所有，用自己的用户 `dotnet run` 时 API 会因为目录不可写而退出。用 `sudo chown -R "$(id -u):$(id -g)" data` 改回来，或者一开始就以自己的用户直接执行 `sh deploy/provision/provision.sh data`（需要本机有 curl、jq、unzip；它提示无法交给 UID 1654，忽略即可）。
 - **测试**：
   - `dotnet test --project tests/Kotoba.Srs.Tests`（FSRS-6 与 ts-fsrs 6.0.1 的 17 919 条黄金样例）。
   - `dotnet test --project tests/Kotoba.Text.Tests`（分词与语法识别；需要已下载的词典，环境变量 `KOTOBA_DATA` 指向数据目录，没有时自动跳过）。

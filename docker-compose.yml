@@ -1,14 +1,14 @@
 # Kotoba server on a home NAS. See README.md (部署) for the step-by-step guide.
 # Images come from GHCR (built by .github/workflows/release.yml for every release tag).
-#   docker compose pull && docker compose up -d                  # postgres, migrate, api, worker, voicevox, llama, backup
-#   docker compose --profile https up -d                         # + Caddy HTTPS reverse proxy
+#   docker compose pull && docker compose up -d                  # postgres, api, worker, voicevox, llama
+#   docker compose run --rm api import all                       # import dictionaries and grammar
 #   docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d     # worker on the Intel iGPU
 #   docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build   # build from this checkout
+# HTTPS is up to you: put your own reverse proxy in front of KOTOBA_HTTP_PORT.
 name: kotoba
 
-x-app-env: &app-env
+x-app-db: &app-db
   ConnectionStrings__App: "Host=postgres;Port=5432;Database=kotoba;Username=kotoba_app;Password=${KOTOBA_APP_DB_PASSWORD:?set in .env};Pooling=true;No Reset On Close=false;Multiplexing=false;GSS Encryption Mode=Disable"
-  TZ: ${TZ:-Asia/Tokyo}
 
 services:
   postgres:
@@ -18,7 +18,6 @@ services:
       POSTGRES_USER: kotoba_owner
       POSTGRES_PASSWORD: ${KOTOBA_OWNER_DB_PASSWORD:?set in .env}
       POSTGRES_DB: kotoba
-      TZ: ${TZ:-Asia/Tokyo}
     volumes:
       - pgdata:/var/lib/postgresql
     healthcheck:
@@ -29,71 +28,39 @@ services:
     mem_limit: 2g
     networks: [backend]
 
-  # Makes the data folders writable by the app user (UID 1654) — runs once per start.
-  init-perms:
-    image: alpine:3.21
-    command: ["sh", "-c", "mkdir -p /data/uploads /data/keys /data/audio /data/cache /data/ov-cache /data/backups && chown -R 1654:1654 /data/uploads /data/keys /data/audio /data/cache /data/ov-cache"]
-    volumes:
-      - ${KOTOBA_DATA:-./data}:/data
-    restart: "no"
-    network_mode: none
-
-  # One-shot: schema migrations (as the owner role). Also used for imports:
-  #   docker compose run --rm migrate import all
-  migrate:
-    image: ${KOTOBA_REGISTRY:-ghcr.io/lcisconl}/kotoba-api:${KOTOBA_VERSION:-latest}
-    command: ["migrate"]
+  # Applies database migrations on every start (owner role), then serves the app as the
+  # row-level-security role. Creates the first administrator while there is no user yet.
+  api:
+    image: ghcr.io/lcisconl/kotoba-api:${KOTOBA_VERSION:-latest}
+    restart: unless-stopped
     environment:
-      <<: *app-env
+      <<: *app-db
       ConnectionStrings__Owner: "Host=postgres;Port=5432;Database=kotoba;Username=kotoba_owner;Password=${KOTOBA_OWNER_DB_PASSWORD};GSS Encryption Mode=Disable"
       Kotoba__AppRolePassword: ${KOTOBA_APP_DB_PASSWORD}
       KOTOBA_BOOTSTRAP_ADMIN_USERNAME: ${KOTOBA_ADMIN_USERNAME:-}
       KOTOBA_BOOTSTRAP_ADMIN_PASSWORD: ${KOTOBA_ADMIN_PASSWORD:-}
-    volumes:
-      - ${KOTOBA_DATA:-./data}/dict:/data/dict:ro
-      - ${KOTOBA_DATA:-./data}/cache:/data/cache
-      - ${KOTOBA_DATA:-./data}/keys:/data/keys
-    depends_on:
-      postgres: { condition: service_healthy }
-      init-perms: { condition: service_completed_successfully }
-    restart: "no"
-    networks: [backend]
-
-  api:
-    image: ${KOTOBA_REGISTRY:-ghcr.io/lcisconl}/kotoba-api:${KOTOBA_VERSION:-latest}
-    restart: unless-stopped
-    environment:
-      <<: *app-env
-      Kotoba__VoicevoxUrl: http://voicevox:50021
-      Kotoba__LlmUrl: http://llama:8080
-      Kotoba__CorsOrigins__0: ${KOTOBA_CORS_ORIGIN:-}
     ports:
       - "${KOTOBA_HTTP_PORT:-8080}:8080"
     volumes:
-      - ${KOTOBA_DATA:-./data}/dict:/data/dict:ro
-      - ${KOTOBA_DATA:-./data}/uploads:/data/uploads
-      - ${KOTOBA_DATA:-./data}/keys:/data/keys
-      - ${KOTOBA_DATA:-./data}/audio:/data/audio
-      - ${KOTOBA_DATA:-./data}/cache:/data/cache
+      - ${KOTOBA_DATA:-./data}:/data
     depends_on:
-      migrate: { condition: service_completed_successfully }
+      postgres: { condition: service_healthy }
     mem_limit: 3g
     cpus: 4
-    networks: [backend, frontend]
+    networks: [backend, default]
 
+  # OCR of uploaded images. Gets the app role only and no signing keys: it parses untrusted files.
   worker:
-    image: ${KOTOBA_REGISTRY:-ghcr.io/lcisconl}/kotoba-worker:${KOTOBA_VERSION:-latest}
+    image: ghcr.io/lcisconl/kotoba-worker:${KOTOBA_VERSION:-latest}
     restart: unless-stopped
     environment:
-      <<: *app-env
-      Ocr__Device: ${KOTOBA_OCR_DEVICE:-CPU}
-      Ocr__Threads: "3"
+      <<: *app-db
     volumes:
       - ${KOTOBA_DATA:-./data}/models:/data/models:ro
-      - ${KOTOBA_DATA:-./data}/uploads:/data/uploads
+      - ${KOTOBA_DATA:-./data}/uploads:/data/uploads:ro
       - ${KOTOBA_DATA:-./data}/ov-cache:/data/ov-cache
     depends_on:
-      migrate: { condition: service_completed_successfully }
+      api: { condition: service_healthy }
     mem_limit: 3g
     cpus: 3
     networks: [backend]
@@ -108,68 +75,29 @@ services:
   llama:
     image: ghcr.io/ggml-org/llama.cpp:server-v1.1.1
     restart: unless-stopped
+    # Without the optional model (provision.sh --optional) it waits idle instead of restarting in a
+    # loop, and the AI features stay off. After downloading the model: docker compose restart llama
+    entrypoint: ["/bin/sh", "-c"]
     command:
-      - "-m"
-      - "/models/Qwen3-4B-Instruct-2507-Q4_K_M.gguf"
-      - "--host"
-      - "0.0.0.0"
-      - "--port"
-      - "8080"
-      - "-c"
-      - "4096"
-      - "-t"
-      - "4"
-      - "--parallel"
-      - "1"
+      - |
+        m=/models/Qwen3-4B-Instruct-2507-Q4_K_M.gguf
+        if [ -f "$$m" ]; then exec /app/llama-server -m "$$m" --host 0.0.0.0 --port 8080 -c 4096 -t 4 --parallel 1; fi
+        echo "No model at $$m: AI features are off. Download it (provision.sh --optional), then: docker compose restart llama"
+        trap 'exit 0' TERM INT
+        while :; do sleep 86400 & wait $$!; done
+    healthcheck:
+      test: ["CMD-SHELL", "[ ! -f /models/Qwen3-4B-Instruct-2507-Q4_K_M.gguf ] || curl -fs http://localhost:8080/health"]
     volumes:
       - ${KOTOBA_DATA:-./data}/models/llm:/models:ro
     mem_limit: 4g
     cpus: 4
     networks: [backend]
 
-  # Daily pg_dump into data/backups (14 kept).
-  backup:
-    image: postgres:18.7
-    restart: unless-stopped
-    environment:
-      PGPASSWORD: ${KOTOBA_OWNER_DB_PASSWORD}
-      TZ: ${TZ:-Asia/Tokyo}
-    entrypoint: ["sh", "-c"]
-    command:
-      - |
-        while true; do
-          f=/backups/kotoba-$$(date +%Y%m%d-%H%M).dump
-          pg_dump -h postgres -U kotoba_owner -d kotoba -Fc -f "$$f" && echo "backup $$f"
-          ls -1t /backups/kotoba-*.dump 2>/dev/null | tail -n +15 | xargs -r rm -f
-          sleep 86400
-        done
-    volumes:
-      - ${KOTOBA_DATA:-./data}/backups:/backups
-    depends_on:
-      postgres: { condition: service_healthy }
-    networks: [backend]
-
-  caddy:
-    image: caddy:2.11.9-alpine
-    profiles: [https]
-    restart: unless-stopped
-    ports:
-      - "443:443"
-      - "80:80"
-    environment:
-      KOTOBA_DOMAIN: ${KOTOBA_DOMAIN:-kotoba.local}
-    volumes:
-      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
-      - caddy-data:/data
-    depends_on: [api]
-    networks: [frontend]
-
 volumes:
   pgdata:
-  caddy-data:
 
 networks:
-  # Database, inference services and the worker have no route to the internet or the LAN.
+  # Database, inference services and the worker have no route to the internet or the LAN; only the
+  # api is also on the default network (its port, and fetching articles by URL).
   backend:
     internal: true
-  frontend: {}

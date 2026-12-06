@@ -5,3 +5,5 @@ tests/
 tools/
 **/*.user
 **/appsettings.Development.json
+*.dump
+*.dump.tmp

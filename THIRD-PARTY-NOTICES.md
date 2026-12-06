@@ -51,4 +51,3 @@ difficulty estimates, frequency ranks) are offered under the same licences.
 | Expo, React Native, React, TanStack Query, zustand, react-native-svg | MIT | |
 | PostgreSQL | PostgreSQL License | |
 | llama.cpp | MIT | ggml-org |
-| Caddy | Apache-2.0 | |

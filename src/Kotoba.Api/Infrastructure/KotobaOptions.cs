@@ -24,9 +24,6 @@ public sealed class KotobaOptions
     public int DefaultStorageMb { get; set; } = 1024;
     public string DefaultTimeZone { get; set; } = "Asia/Tokyo";
 
-    /// <summary>Allowed CORS origins for the Expo web build; empty = any origin (bearer tokens, no cookies).</summary>
-    public string[] CorsOrigins { get; set; } = [];
-
     /// <summary>Run the general/llm job queues in this process (default true).</summary>
     public bool RunJobs { get; set; } = true;
 

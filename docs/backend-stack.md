@@ -21,11 +21,10 @@ Decided 2026-12-05 from the verified research. Versions are the latest confirmed
 | Service | Base image | Runs | Volumes / devices | Starting mem limit |
 |---|---|---|---|---|
 | `postgres` | `postgres:18` (pin 18.x; PG 19 is two weeks old and Npgsql 10 support for it is unverified) | DB and the job-queue table | `pgdata` | 2 GB |
-| `kotoba-migrate` | the `kotoba-api` image with entrypoint `/app/efbundle` | EF migrations bundle, one-shot, connects as the **owner** role | – | – |
-| `kotoba-api` | `mcr.microsoft.com/dotnet/aspnet:10.0.15-noble-chiseled-extra` (pin by digest) | minimal APIs, auth, FSRS, tokenizer and long-unit merge, importers, article extraction, Anki export, queues `general`(2), `llm`(1), `tts`(1) | `/data/dict` (ro), `/data/keys`, `/data/uploads`, `/data/imports`, all owned by UID 1654 | 3 GB (the ~1 GB UniDic page cache is charged here) |
-| `kotoba-worker` | `mcr.microsoft.com/dotnet/aspnet:10.0` (full noble) + Intel compute runtime | OCR and manga OCR, queues `ocr`(1), `manga`(1) | `/data/models` (ro), `/data/uploads`, `/data/ov-cache`; `/dev/dri` + `group_add: [render GID]` | 3 GB |
+| `kotoba-api` | `mcr.microsoft.com/dotnet/aspnet:10.0.15-noble-chiseled-extra` (pinned by exact tag) | SQL migrations on every start when an owner connection string is set (compose sets `ConnectionStrings__Owner`; as the **owner** role, under an advisory lock; no separate one-shot container), minimal APIs, auth, FSRS, tokenizer and long-unit merge, importers (`docker compose run --rm api import …`), article extraction, Anki export, queues `general`(2), `llm`(1) (TTS is a direct HTTP call to voicevox, not a queue) | `/data` (the whole data folder, read-write). provision.sh (run as root before the first start) gives `uploads/`, `keys/`, `audio/`, `cache/`, `ov-cache/` to UID 1654; `dict/` and `models/` stay root-owned, so the api can read but not change them. In serve mode the api exits with a FATAL line if keys/uploads/audio/cache are not writable | 3 GB (the ~1 GB UniDic page cache is charged here) |
+| `kotoba-worker` | `mcr.microsoft.com/dotnet/runtime:10.0.15-noble` (full noble, no ASP.NET); the Intel compute runtime only in the `-gpu` variant (build arg `INTEL_GPU=1`) | OCR and manga OCR, queues `ocr`(1), `manga`(1) | `/data/models` (ro), `/data/uploads` (ro), `/data/ov-cache`; with `docker-compose.gpu.yml` also `/dev/dri` + `group_add: [render GID]` | 3 GB |
 | `voicevox` | VOICEVOX engine, CPU build, pinned | TTS over HTTP | – | ~2 GB (measure) |
-| `llama` | llama.cpp server, pinned | LLM over HTTP | model volume | the remainder |
+| `llama` | llama.cpp server, pinned | LLM over HTTP. Started through a `/bin/sh` wrapper: without the optional model it prints "No model … AI features are off" and waits idle (healthcheck passes); after the model is downloaded, `docker compose restart llama` starts llama-server | `/models` (ro) | the remainder |
 
 Rules:
 - **Why split API and worker:** native inference (OpenVINO, ONNX Runtime, OpenCV, GPU driver userspace) is isolated, so an OCR crash or OOM cannot take down login or reviews.
@@ -34,6 +33,9 @@ Rules:
   - Never use the plain `chiseled`, Alpine or distroless images, and never set `InvariantGlobalization`; either makes `Normalize(FormKC)` a silent no-op.
   - Both containers run a startup self-test: `"ｶﾞ".Normalize(NormalizationForm.FormKC) == "ガ"`.
 - **Health checks:** chiseled has no shell, so use `HEALTHCHECK ["dotnet","/app/Kotoba.Api.dll","--healthcheck"]`, an app mode that GETs `/healthz` and exits.
+  - `/healthz` is static and only answers once startup (migrations, first administrator) is done, so the worker's `depends_on: api: service_healthy` waits for migrations. It says nothing about the dictionary or the other services. `/api/health` reports the database, voicevox, llama and the OCR worker (`db`, `voicevox`, `llm`, `ocr`); a missing dictionary only shows up as a 503 `dictionary_missing` when text is analysed.
+  - It also passes while a CLI command (`import`, `migrate`, `create-admin`) runs as the container's PID 1, as with `docker compose run --rm api import …`, so such a container is not shown as unhealthy. A command started with `docker exec` next to the server is not counted.
+  - The api Dockerfile starts with `# syntax=docker/dockerfile:1.7`, so BuildKit uses a Dockerfile frontend that knows `HEALTHCHECK --start-interval` even on an older engine (engines before Docker 25 ignore the option at run time).
 - **Network and model downloads:**
   - Only kotoba-api is published; all other services sit on an internal network.
   - A provisioning script fetches models and dictionaries and checks SHA-256 pins. Nothing downloads at runtime, so no Sdcb `Models.Online` package is referenced.
@@ -65,7 +67,7 @@ tests/*             (xUnit; tests/Kotoba.Srs.Oracle targets net11.0)
   2. Replace the whole-input UTF-8 `stackalloc` with `ArrayPool<byte>`, taking the MeCab.NET fork's fix. Without it, long input overflows the stack.
   3. Also always split input at sentence boundaries into chunks of ≤ ~1,000 chars before `Parse`.
 - **Files:**
-  - Primary: `https://clrd.ninjal.ac.jp/unidic_archive/2512/unidic-cwj-202512.zip` (664 MB, the lightweight zip). Keep `sys.dic`, `matrix.bin`, `char.bin`, `unk.dic` and `dicrc` in `/data/dict/unidic-cwj-202512/`, mounted read-only and never baked into the image. Use the BSD option of UniDic's triple licence.
+  - Primary: `https://clrd.ninjal.ac.jp/unidic_archive/2512/unidic-cwj-202512.zip` (664 MB, the lightweight zip). Keep `sys.dic`, `matrix.bin`, `char.bin`, `unk.dic` and `dicrc` in `/data/dict/unidic-cwj-202512/`, never baked into the image. The api mounts the whole data folder read-write, so the dictionary is protected by ownership instead of a `:ro` mount: provision.sh runs as root and leaves `dict/` root-owned, and the api (UID 1654) can only read it. Use the BSD option of UniDic's triple licence.
   - Fallback: `unidic-cwj-3.1.1` (530 MB).
   - JMdict, from the planned importer, is needed by the merger.
 - **Field policy:**
@@ -119,7 +121,7 @@ tests/*             (xUnit; tests/Kotoba.Srs.Oracle targets net11.0)
   - Compile with an explicit `DeviceOptions("GPU")` inside try/catch, falling back to CPU. Never use AUTO.
   - Always set `DetectionStaticSize` and `RecognitionStaticWidth` yourself, with the rec width ≥ 960. On `"GPU"` the library otherwise silently applies 1024×1024 and 512.
   - Set `EXECUTION_MODE_HINT=ACCURACY` and `CACHE_DIR=/data/ov-cache`.
-  - Image: `ocl-icd-libopencl1` plus Intel's compute runtime, either from `ppa:kobuk-team/intel-graphics` or as pinned GitHub debs (compute-runtime 26.44.40734.8 + IGC 2.43.9). Do not use noble's archive driver (23.43).
+  - Image: `ocl-icd-libopencl1` plus, in the `-gpu` worker variant only (build arg `INTEL_GPU=1`), Intel's compute runtime, either from `ppa:kobuk-team/intel-graphics` or as pinned GitHub debs (compute-runtime 26.44.40734.8 + IGC 2.43.9). Do not use noble's archive driver (23.43).
   - Enable it only if it matches CPU accuracy and is faster.
 - **Runs in:** kotoba-worker.
 - **Residual risk:**
@@ -309,7 +311,7 @@ Predefined escape hatches. None is built unless its trigger fires:
 5. Judge long-unit merge quality on about 20 article and manga samples (over- and under-merge rate).
 
 **G2: container and native smoke test (~0.5 day)**
-6. kotoba-api on chiseled-extra: libsodium (Geralt) and e_sqlite3 load, NMeCab memory-maps from the read-only volume, the NFKC self-test passes, `--healthcheck` works, and the UID 1654 volumes are writable.
+6. kotoba-api on chiseled-extra: libsodium (Geralt) and e_sqlite3 load, NMeCab memory-maps from the root-owned `dict/` (read-only for UID 1654), the NFKC self-test passes, `--healthcheck` works, and the folders provision.sh gives to UID 1654 are writable.
 7. kotoba-worker: `libopenvino.so.2620`, `libOpenCvSharpExtern` (4.14 slim with Sdcb 0.8.1, else 4.11) and `libonnxruntime.so` all load in one process. The `dotnet publish -r linux-x64` output has no duplicate native file names (libtbb etc.), and ldd is clean.
 8. Npgsql 10 works against postgres:18 with `GSS Encryption Mode=Disable`.
 
