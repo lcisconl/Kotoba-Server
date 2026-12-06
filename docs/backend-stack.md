@@ -114,6 +114,7 @@ tests/*             (xUnit; tests/Kotoba.Srs.Oracle targets net11.0)
   - Keep inference threads ≤ 3, and serialize OCR through the `ocr` queue.
   - Each line's quad comes from `RotatedRect.Points()`.
   - Rebuild right-to-left column order for vertical text yourself; results come sorted by Y, then X.
+  - Do not recognise vertical columns from the library's crop (the column turned 90°): the small rec model drops most punctuation, 「ー」 and many small kana (≈15% CER on `tools/ocr-testset --pages`). `UprightStack` cuts each column into character cells and lays them out upright as a horizontal strip, turning vertical-only forms (、。 position, ー, brackets, small kana) back into horizontal ones; recognise lines in batches of similar aspect ratio (padding a short line to a long one's width causes phantom characters).
 - **iGPU (opt-in):**
   - Compile with an explicit `DeviceOptions("GPU")` inside try/catch, falling back to CPU. Never use AUTO.
   - Always set `DetectionStaticSize` and `RecognitionStaticWidth` yourself, with the rec width ≥ 960. On `"GPU"` the library otherwise silently applies 1024×1024 and 512.

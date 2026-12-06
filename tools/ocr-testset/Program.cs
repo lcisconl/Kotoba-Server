@@ -6,10 +6,17 @@ using Kotoba.Core;
 using Kotoba.Manga;
 using Kotoba.Ocr;
 
-// usage: ocr-testset <dataRoot> [outDir] [--pages [--holdout] [--verbose]]
+// usage: ocr-testset <dataRoot> [outDir] [--pages [--holdout] [--verbose] [--medium] [--only=<page>] [--strips] [--sideways]]
 //   default: the G3 gate on simple rendered lines (punctuation ignored)
-//   --pages: book-like pages rendered by Edge/Chrome, scored with punctuation (see Pages.cs);
-//            --holdout uses other sentences, fonts and sizes, to check that a change generalises
+//   --pages: book-like pages rendered by Edge/Chrome, scored with punctuation (see Pages.cs): the
+//            library's own pipeline (reference) next to vertical columns stacked upright (UprightStack)
+//            --holdout   other sentences, fonts and sizes, to check that a change generalises
+//            --medium    also the medium recogniser (library pipeline)
+//            --only=v3   only page v3 and its photo (any page name or prefix before "-")
+//            --strips    instead of scoring: writes the upright strips of every vertical column to
+//                        <outDir>/strips and prints the recognised text with the cell layout
+//            --sideways  scores the horizontal pages turned 90° both ways instead (a photo without
+//                        orientation; written to <outDir>/sideways): they must be read as rotated lines
 var positional = args.Where(a => !a.StartsWith("--")).ToArray();
 var dataRoot = positional.ElementAtOrDefault(0) ?? @"G:\Kotoba\data";
 var outDir = positional.ElementAtOrDefault(1) ?? Path.Combine(Path.GetTempPath(), "kotoba-ocr-testset");
@@ -22,12 +29,80 @@ if (args.Contains("--pages"))
     var holdout = args.Contains("--holdout");
     var pages = Pages.Build(outDir, render: true, holdout);
     Console.WriteLine($"{pages.Count} pages in {Path.Combine(outDir, holdout ? "holdout" : "pages")}");
+    var only = args.FirstOrDefault(a => a.StartsWith("--only="))?["--only=".Length..];
+    if (only is not null) pages = pages.Where(p => p.Name == only || p.Name.StartsWith(only + "-")).ToList();
     var models = Path.Combine(dataRoot, "models", "ppocr");
-    using (var small = new PaddleOcrEngine(new OcrOptions { ModelsDir = models }))
+    var reference = new OcrOptions { ModelsDir = models, UprightVertical = false };
+    var upright = new OcrOptions { ModelsDir = models };
+    if (args.Contains("--strips"))
+    {
+        DumpStrips(pages, upright, Path.Combine(outDir, "strips"));
+        return;
+    }
+    if (args.Contains("--sideways")) pages = Sideways(pages, Path.Combine(outDir, "sideways"));
+    using (var small = new PaddleOcrEngine(reference))
         Pages.Run("PP-OCRv6 small rec, lines joined with newlines", pages, small.Recognize, Pages.JoinNewlines, verbose);
-    using (var medium = new PaddleOcrEngine(new OcrOptions { ModelsDir = models, RecognitionModel = "PP-OCRv6_medium_rec" }))
-        Pages.Run("PP-OCRv6 medium rec, lines joined with newlines", pages, medium.Recognize, Pages.JoinNewlines, verbose);
+    using (var stacked = new PaddleOcrEngine(upright))
+        Pages.Run("PP-OCRv6 small rec, vertical columns stacked upright", pages, stacked.Recognize, Pages.JoinNewlines, verbose);
+    if (args.Contains("--medium"))
+        using (var medium = new PaddleOcrEngine(reference with { RecognitionModel = "PP-OCRv6_medium_rec" }))
+            Pages.Run("PP-OCRv6 medium rec, lines joined with newlines", pages, medium.Recognize, Pages.JoinNewlines, verbose);
     return;
+}
+
+// The strips the recogniser sees, for tuning UprightStack. Boxes come from the engine's result (its
+// vertical lines), so page-level measurements can differ slightly from the engine's own run when it
+// dropped a box with empty text.
+static void DumpStrips(List<Pages.Page> pages, OcrOptions options, string dir)
+{
+    Directory.CreateDirectory(dir);
+    using var engine = new PaddleOcrEngine(options);
+    foreach (var p in pages.Where(p => p.Vertical))
+    {
+        var lines = engine.Recognize(p.Path).Lines.Where(l => l.Vertical).ToList();
+        using var page = OpenCvSharp.Cv2.ImRead(p.Path);
+        var boxes = lines.Select(l => l.Box.Select(q => new OpenCvSharp.Point2f((float)q[0], (float)q[1])).ToArray()).ToList();
+        var strips = UprightStack.Build(page, boxes);
+        if (strips is null)
+        {
+            Console.WriteLine($"{p.Name}: looks sideways, read as rotated lines");
+            continue;
+        }
+        for (var k = 0; k < strips.Length; k++)
+        {
+            if (strips[k] is not { } s) continue;
+            var name = $"{p.Name}-{k:D2}";
+            OpenCvSharp.Cv2.ImWrite(Path.Combine(dir, name + ".png"), s.Image);
+            s.Image.Dispose();
+            // Cell length in px + form: R rotated, M moved, s small, _ blank.
+            var layout = string.Join(" ", s.Cells.Select(c => $"{c.End - c.Start}" + c.Form switch
+            {
+                UprightStack.Form.Rotated => "R", UprightStack.Form.Moved => "M", UprightStack.Form.Small => "s", UprightStack.Form.Blank => "_", _ => "",
+            }));
+            Console.WriteLine($"{name} pitch {s.Pitch:F1}: {lines[k].Text}\n    {layout}");
+        }
+    }
+}
+
+// Horizontal pages turned 90° clockwise and counter-clockwise (written once to dir).
+static List<Pages.Page> Sideways(List<Pages.Page> pages, string dir)
+{
+    Directory.CreateDirectory(dir);
+    var turned = new List<Pages.Page>();
+    foreach (var p in pages.Where(p => !p.Vertical))
+        foreach (var (flag, tag) in new[] { (OpenCvSharp.RotateFlags.Rotate90Clockwise, "cw"), (OpenCvSharp.RotateFlags.Rotate90Counterclockwise, "ccw") })
+        {
+            var path = Path.Combine(dir, $"{p.Name}-{tag}.png");
+            if (!File.Exists(path))
+            {
+                using var src = OpenCvSharp.Cv2.ImRead(p.Path);
+                using var dst = new OpenCvSharp.Mat();
+                OpenCvSharp.Cv2.Rotate(src, dst, flag);
+                OpenCvSharp.Cv2.ImWrite(path, dst);
+            }
+            turned.Add(p with { Name = $"{p.Name}-{tag}", Path = path });
+        }
+    return turned;
 }
 
 string[] sentences =
