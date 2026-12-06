@@ -77,6 +77,10 @@ type SourceSummary = {
   charCount: number; difficulty: ArticleDifficulty | null; hasImage: boolean;
 };
 
+// [start, end) = the line's text in Analysis.text. Image sources join OCR lines into paragraphs:
+// a column / row that wraps on to the next continues without a separator (a space between Latin
+// words), so a word or sentence can span two lines; '\n' only between paragraphs and blocks
+// (manga mode: between bubbles).
 type OcrLine = { box: Quad; text: string; start: number; end: number; vertical: boolean };
 
 type Analysis = {

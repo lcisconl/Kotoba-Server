@@ -1,4 +1,3 @@
-using System.Text;
 using System.Text.Json;
 using Kotoba.Core;
 using Kotoba.Core.Contracts;
@@ -287,23 +286,12 @@ public sealed class AnalysisService(ITextAnalyzer analyzer, DictionaryService di
 
     // ---- OCR → text and token boxes --------------------------------------------------------
 
-    /// <summary>Joins OCR lines (already in reading order) with newlines and records each line's offsets.</summary>
-    public static (string Text, List<OcrLine> Lines) JoinOcr(OcrResult ocr)
-    {
-        var sb = new StringBuilder();
-        var lines = new List<OcrLine>();
-        foreach (var l in ocr.Lines)
-        {
-            var text = l.Text.Trim();
-            if (text.Length == 0) continue;
-            if (sb.Length > 0) sb.Append('\n');
-            var start = sb.Length;
-            sb.Append(text);
-            // Located character boxes only when they still match the (trimmed) text one to one.
-            lines.Add(new OcrLine(l.Box, text, start, sb.Length, l.Vertical, l.Chars?.Count == text.Length ? l.Chars : null));
-        }
-        return (sb.ToString(), lines);
-    }
+    /// <summary>
+    /// Joins OCR lines (already in reading order) into paragraphs (see <see cref="OcrText"/>: wrapped
+    /// columns / rows continue without a separator, a newline only between paragraphs and blocks,
+    /// manga bubbles always separate) and records each line's offsets in the text.
+    /// </summary>
+    public static (string Text, List<OcrLine> Lines) JoinOcr(OcrResult ocr, bool manga = false) => OcrText.Join(ocr, manga);
 
     /// <summary>The part of a line quad covering characters [a, b) (fractions of the line), split along its long axis.</summary>
     public static double[][] SubQuad(OcrLine line, double a, double b) => OcrBoxes.SubQuad(line.Box, line.Vertical, a, b);

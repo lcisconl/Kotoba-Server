@@ -9,7 +9,8 @@ using Kotoba.Ocr;
 // usage: ocr-testset <dataRoot> [outDir] [--pages [--holdout] [--verbose]]
 //   default: the G3 gate on simple rendered lines (punctuation ignored)
 //   --pages: book-like pages rendered by Edge/Chrome, scored with punctuation (see Pages.cs);
-//            --holdout uses other sentences, fonts and sizes, to check that a change generalises
+//            --holdout uses other sentences, fonts and sizes, to check that a change generalises;
+//            --verbose prints every page with errors (got / want, ⏎ = line break)
 var positional = args.Where(a => !a.StartsWith("--")).ToArray();
 var dataRoot = positional.ElementAtOrDefault(0) ?? @"G:\Kotoba\data";
 var outDir = positional.ElementAtOrDefault(1) ?? Path.Combine(Path.GetTempPath(), "kotoba-ocr-testset");
@@ -23,8 +24,18 @@ if (args.Contains("--pages"))
     var pages = Pages.Build(outDir, render: true, holdout);
     Console.WriteLine($"{pages.Count} pages in {Path.Combine(outDir, holdout ? "holdout" : "pages")}");
     var models = Path.Combine(dataRoot, "models", "ppocr");
+    // One pass of the small recogniser (production), scored with three joins: the old reader text
+    // (every OCR line on its own line), the reader's paragraph join (OcrText, used by
+    // AnalysisService.JoinOcr), and the paragraph join on the page's true text in the same boxes,
+    // which shows whether the join still holds once recognition keeps the 。」 that end columns
+    // (see Pages.WithTrueText). Then the medium recogniser, for comparison.
     using (var small = new PaddleOcrEngine(new OcrOptions { ModelsDir = models }))
-        Pages.Run("PP-OCRv6 small rec, lines joined with newlines", pages, small.Recognize, Pages.JoinNewlines, verbose);
+        Pages.Run(pages, small.Recognize,
+        [
+            new("PP-OCRv6 small rec, lines joined with newlines", (_, r) => Pages.JoinNewlines(r)),
+            new("PP-OCRv6 small rec, paragraph join", (_, r) => Pages.JoinParagraphs(r)),
+            new("true text in the same boxes, paragraph join", (p, r) => Pages.JoinParagraphs(Pages.WithTrueText(p, r))),
+        ], verbose);
     using (var medium = new PaddleOcrEngine(new OcrOptions { ModelsDir = models, RecognitionModel = "PP-OCRv6_medium_rec" }))
         Pages.Run("PP-OCRv6 medium rec, lines joined with newlines", pages, medium.Recognize, Pages.JoinNewlines, verbose);
     return;

@@ -214,11 +214,10 @@ public static class Pages
             $" | line-break errors {BreakErrors} | {Ms / Math.Max(1, Pages)} ms/page";
     }
 
-    /// <summary>Scores one recognised page. join turns the OCR result into the reader's text.</summary>
-    public static Score Evaluate(Page page, OcrResult result, Func<OcrResult, string> join, long ms, bool verbose)
+    /// <summary>Scores the reader's text of one recognised page; details go to <paramref name="log"/> (verbose) when it has errors.</summary>
+    public static Score Evaluate(Page page, string gotText, long ms, TextWriter? log)
     {
         var want = Norm(string.Concat(page.Paragraphs));
-        var gotText = join(result);
         var got = Norm(gotText);
         var s = new Score { Pages = 1, Ms = ms, Chars = want.Length };
         var (dist, matched) = Align(want, got);
@@ -233,13 +232,20 @@ public static class Pages
         var wantB = NormKeepBreaks(string.Join("\n", page.Paragraphs));
         var gotB = NormKeepBreaks(gotText);
         s.BreakErrors = Math.Max(0, Align(wantB, gotB).Dist - dist);
-        if (verbose && (dist > 0 || s.BreakErrors > 0))
-            Console.WriteLine($"  {page.Name}: {dist} errors, {s.BreakErrors} break errors\n    got:  {gotB.Replace("\n", "⏎")}\n    want: {wantB.Replace("\n", "⏎")}");
+        if (log is not null && (dist > 0 || s.BreakErrors > 0))
+            log.WriteLine($"  {page.Name}: {dist} errors, {s.BreakErrors} break errors\n    got:  {gotB.Replace("\n", "⏎")}\n    want: {wantB.Replace("\n", "⏎")}");
         return s;
     }
 
     /// <summary>Levenshtein distance and, per character of a, whether it was matched to an equal character of b.</summary>
     public static (int Dist, bool[] Matched) Align(string a, string b)
+    {
+        var (dist, pairs) = AlignPairs(a, b);
+        return (dist, pairs.Select((j, i) => j >= 0 && a[i] == b[j]).ToArray());
+    }
+
+    /// <summary>Levenshtein distance and, per character of a, the character of b it was aligned to (equal or substituted), -1 when deleted.</summary>
+    private static (int Dist, int[] Pairs) AlignPairs(string a, string b)
     {
         var d = new int[a.Length + 1, b.Length + 1];
         for (var i = 0; i <= a.Length; i++) d[i, 0] = i;
@@ -247,39 +253,128 @@ public static class Pages
         for (var i = 1; i <= a.Length; i++)
         for (var j = 1; j <= b.Length; j++)
             d[i, j] = Math.Min(Math.Min(d[i - 1, j] + 1, d[i, j - 1] + 1), d[i - 1, j - 1] + (a[i - 1] == b[j - 1] ? 0 : 1));
-        var matched = new bool[a.Length];
+        var pairs = Enumerable.Repeat(-1, a.Length).ToArray();
         for (int i = a.Length, j = b.Length; i > 0 && j > 0;)
         {
-            if (a[i - 1] == b[j - 1] && d[i, j] == d[i - 1, j - 1]) { matched[i - 1] = true; i--; j--; }
-            else if (d[i, j] == d[i - 1, j - 1] + 1) { i--; j--; }
+            if (a[i - 1] == b[j - 1] && d[i, j] == d[i - 1, j - 1]) { pairs[i - 1] = j - 1; i--; j--; }
+            else if (d[i, j] == d[i - 1, j - 1] + 1) { pairs[i - 1] = j - 1; i--; j--; }
             else if (d[i, j] == d[i - 1, j] + 1) i--;
             else j--;
         }
-        return (d[a.Length, b.Length], matched);
+        return (d[a.Length, b.Length], pairs);
     }
 
+    /// <summary>A way of turning a page's OCR result into the reader's text, scored under its own name.</summary>
+    public sealed record TextJoin(string Name, Func<Page, OcrResult, string> Apply);
+
     /// <summary>Runs an engine over the pages and prints the score per kind of page.</summary>
-    public static Score Run(string name, IReadOnlyList<Page> pages, Func<string, OcrResult> recognize, Func<OcrResult, string> join, bool verbose)
+    public static Score Run(string name, IReadOnlyList<Page> pages, Func<string, OcrResult> recognize, Func<OcrResult, string> join, bool verbose) =>
+        Run(pages, recognize, [new TextJoin(name, (_, r) => join(r))], verbose)[0];
+
+    /// <summary>
+    /// Runs an engine over the pages once and prints, for each join, the score per kind of page.
+    /// ms/page is the recognition time plus that join's own time, so joins of one run compare
+    /// under the same CPU load.
+    /// </summary>
+    public static List<Score> Run(IReadOnlyList<Page> pages, Func<string, OcrResult> recognize, IReadOnlyList<TextJoin> joins, bool verbose)
     {
         recognize(pages[0].Path); // warm-up
-        var groups = new Dictionary<string, Score>();
-        var total = new Score();
+        var groups = joins.Select(_ => new Dictionary<string, Score>()).ToArray();
+        var totals = joins.Select(_ => new Score()).ToArray();
+        var logs = joins.Select(_ => verbose ? new StringWriter() : null).ToArray();
         foreach (var p in pages)
         {
             var sw = Stopwatch.StartNew();
             var r = recognize(p.Path);
-            var s = Evaluate(p, r, join, sw.ElapsedMilliseconds, verbose);
+            var recognitionMs = sw.Elapsed.TotalMilliseconds;
             var key = (p.Vertical ? "vertical" : "horizontal") + (p.Photo ? " photo" : "");
-            if (!groups.TryGetValue(key, out var g)) groups[key] = g = new Score();
-            g.Add(s);
-            total.Add(s);
+            for (var k = 0; k < joins.Count; k++)
+            {
+                sw.Restart();
+                var text = joins[k].Apply(p, r);
+                var s = Evaluate(p, text, (long)Math.Round(recognitionMs + sw.Elapsed.TotalMilliseconds), logs[k]);
+                if (!groups[k].TryGetValue(key, out var g)) groups[k][key] = g = new Score();
+                g.Add(s);
+                totals[k].Add(s);
+            }
         }
-        Console.WriteLine($"== {name}");
-        foreach (var (k, g) in groups.OrderBy(x => x.Key)) Console.WriteLine($"   {k,-17} {g}");
-        Console.WriteLine($"   {"all",-17} {total}");
-        return total;
+        for (var k = 0; k < joins.Count; k++)
+        {
+            Console.Write(logs[k]?.ToString());
+            Console.WriteLine($"== {joins[k].Name}");
+            foreach (var (name, g) in groups[k].OrderBy(x => x.Key)) Console.WriteLine($"   {name,-17} {g}");
+            Console.WriteLine($"   {"all",-17} {totals[k]}");
+        }
+        return [.. totals];
     }
 
-    /// <summary>Today's reader text: every OCR line on its own line.</summary>
+    /// <summary>The old reader text: every OCR line on its own line.</summary>
     public static string JoinNewlines(OcrResult r) => string.Join("\n", r.Lines.Select(l => l.Text.Trim()).Where(t => t.Length > 0));
+
+    /// <summary>
+    /// The reader text (AnalysisService.JoinOcr → OcrText): wrapped lines joined, a newline only
+    /// between paragraphs / blocks. Also checks the line offsets AnalysisService.AttachBoxes
+    /// relies on: every line's text at its [Start, End) in the text, lines in order, not overlapping.
+    /// </summary>
+    public static string JoinParagraphs(OcrResult r)
+    {
+        var (text, lines) = OcrText.Join(r);
+        for (var i = 0; i < lines.Count; i++)
+        {
+            var l = lines[i];
+            if (text[l.Start..l.End] != l.Text || (i > 0 && l.Start < lines[i - 1].End))
+                throw new InvalidOperationException($"OcrText.Join: offsets of line {i} ({l.Start}..{l.End}) do not match its text");
+        }
+        return text;
+    }
+
+    /// <summary>
+    /// The result with each line's text replaced by the page's true text for that line, to score a
+    /// join as if recognition were perfect, on the same detector boxes: the 。」 that today's
+    /// recogniser often drops at the end of a vertical column are there. The recognised text is
+    /// aligned to the truth; a true character takes the line of the character it is aligned to.
+    /// Characters missed between two lines go to the earlier line (a column ends with them:
+    /// 。、」 may not start a line), except from a paragraph start or an opening bracket on, which go
+    /// to the later one. Lines without any true character keep their text; the vertical flag is
+    /// recomputed from the new text with the engine's rule.
+    /// </summary>
+    public static OcrResult WithTrueText(Page page, OcrResult result)
+    {
+        // Compared after NFKC per character (vertical presentation forms → normal forms), whitespace skipped.
+        static char Fold(char c) => c.ToString().Normalize(NormalizationForm.FormKC) is { Length: 1 } s ? s[0] : c;
+        var ocrLine = new List<int>();
+        var ocr = new StringBuilder();
+        for (var k = 0; k < result.Lines.Count; k++)
+            foreach (var c in result.Lines[k].Text.Where(c => !char.IsWhiteSpace(c))) { ocr.Append(Fold(c)); ocrLine.Add(k); }
+        var truth = new List<(char C, bool ParagraphStart)>(); // ParagraphStart: first character of a paragraph after the first
+        foreach (var para in page.Paragraphs)
+        {
+            var first = true;
+            foreach (var c in para.Where(c => !char.IsWhiteSpace(c))) { truth.Add((c, first && truth.Count > 0)); first = false; }
+        }
+        var (_, pairs) = AlignPairs(new string(truth.Select(t => Fold(t.C)).ToArray()), ocr.ToString());
+
+        var line = pairs.Select(j => j >= 0 ? ocrLine[j] : -1).ToArray();
+        for (var i = 0; i < line.Length;)
+        {
+            if (line[i] >= 0) { i++; continue; }
+            var end = i;
+            while (end < line.Length && line[end] < 0) end++;
+            int before = i > 0 ? line[i - 1] : -1, after = end < line.Length ? line[end] : -1;
+            var split = end;
+            for (var m = i; m < end && before >= 0 && after >= 0; m++)
+                if (truth[m].ParagraphStart || truth[m].C is '「' or '『' or '（' or '(' or '【') { split = m; break; }
+            for (var m = i; m < end; m++) line[m] = before < 0 ? after : after < 0 ? before : m < split ? before : after;
+            i = end;
+        }
+
+        var lines = result.Lines.Select((l, k) =>
+        {
+            var text = new string(truth.Where((_, i) => line[i] == k).Select(t => t.C).ToArray());
+            if (text.Length == 0) return l;
+            double w = l.Box.Max(p => p[0]) - l.Box.Min(p => p[0]), h = l.Box.Max(p => p[1]) - l.Box.Min(p => p[1]);
+            return l with { Text = text, Vertical = h > w * 1.3 && text.Length > 1 };
+        }).ToList();
+        return result with { Lines = lines };
+    }
 }
