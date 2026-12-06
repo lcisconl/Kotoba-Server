@@ -11,6 +11,7 @@ using Kotoba.Ocr;
 //   --pages: book-like pages rendered by Edge/Chrome, scored with punctuation (see Pages.cs): the
 //            library's own pipeline (reference) next to vertical columns stacked upright (UprightStack)
 //            --holdout   other sentences, fonts and sizes, to check that a change generalises
+//            --verbose   prints every page with errors (got / want, ⏎ = line break)
 //            --medium    also the medium recogniser (library pipeline)
 //            --only=v3   only page v3 and its photo (any page name or prefix before "-")
 //            --strips    instead of scoring: writes the upright strips of every vertical column to
@@ -40,14 +41,29 @@ if (args.Contains("--pages"))
         return;
     }
     if (args.Contains("--sideways")) pages = Sideways(pages, Path.Combine(outDir, "sideways"));
-    using (var small = new PaddleOcrEngine(reference))
-        Pages.Run("PP-OCRv6 small rec, lines joined with newlines", pages, small.Recognize, Pages.JoinNewlines, verbose);
-    using (var stacked = new PaddleOcrEngine(upright))
-        Pages.Run("PP-OCRv6 small rec, vertical columns stacked upright", pages, stacked.Recognize, Pages.JoinNewlines, verbose);
+    Compare(pages, reference, upright, verbose);
     if (args.Contains("--medium"))
         using (var medium = new PaddleOcrEngine(reference with { RecognitionModel = "PP-OCRv6_medium_rec" }))
             Pages.Run("PP-OCRv6 medium rec, lines joined with newlines", pages, medium.Recognize, Pages.JoinNewlines, verbose);
     return;
+}
+
+// Scores a page set three ways: "baseline" = the library pipeline with every OCR line on its own
+// line (what shipped before UprightStack and OcrText); the default pipeline with that newline join;
+// and "shipped" = the default pipeline with the reader's paragraph join (OcrText, as
+// AnalysisService.JoinOcr does it). The last two share one recognition pass. A fourth row joins the
+// page's true text in the same boxes, which isolates the join from recognition errors.
+static void Compare(List<Pages.Page> pages, OcrOptions reference, OcrOptions upright, bool verbose)
+{
+    using (var baseline = new PaddleOcrEngine(reference))
+        Pages.Run("baseline: library pipeline, lines joined with newlines", pages, baseline.Recognize, Pages.JoinNewlines, verbose);
+    using var engine = new PaddleOcrEngine(upright);
+    Pages.Run(pages, engine.Recognize,
+    [
+        new("default pipeline, lines joined with newlines", (_, r) => Pages.JoinNewlines(r)),
+        new("shipped: default pipeline, paragraph join", (_, r) => Pages.JoinParagraphs(r)),
+        new("true text in the same boxes, paragraph join", (p, r) => Pages.JoinParagraphs(Pages.WithTrueText(p, r))),
+    ], verbose);
 }
 
 // The strips the recogniser sees, for tuning UprightStack. Boxes come from the engine's result (its

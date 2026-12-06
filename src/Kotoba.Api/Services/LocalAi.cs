@@ -252,7 +252,7 @@ public sealed class AnalyzeImageHandler(KotobaDb db, AnalysisService analysis) :
         try
         {
             var ocr = JsonSerializer.Deserialize<OcrResult>(src.Ocr, KotobaJson.Options)!;
-            var (text, lines) = AnalysisService.JoinOcr(ocr);
+            var (text, lines) = AnalysisService.JoinOcr(ocr, manga: src.OcrMode == "manga");
             var sentences = AnalysisService.AttachBoxes(await analysis.BuildSentencesAsync(text, ct), lines);
             var difficulty = AnalysisService.Difficulty(await analysis.ApplyStatusesAsync(sentences, ct));
             src.Text = text;
